@@ -29,13 +29,125 @@
   --font-mono: var(--font-jetbrains-mono);
 }
 
-html,
-body {
+html {
+  scroll-behavior: smooth;
   background-color: var(--bg-canvas);
   color: var(--ink-primary);
   overflow-x: clip;
 }
 
 body {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
   font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Ceramic Mist Daylight Canvas — matches extracted exploded-phone studio lighting */
+.ceramic-hero-bg {
+  background:
+    radial-gradient(
+      62% 58% at 72% 46%,
+      rgba(255, 255, 255, 0.72) 0%,
+      rgba(244, 248, 250, 0.36) 48%,
+      rgba(231, 239, 242, 0) 100%
+    ),
+    linear-gradient(155deg, #e5edf0 0%, #ecf2f5 48%, #f4f7f8 100%);
+}
+
+/* MotionSites craft.md: restrained, tactile entrance choreography (fail-safe rest state visible) */
+@keyframes navSlideIn {
+  from {
+    opacity: 0.01;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes blurRise {
+  from {
+    opacity: 0.01;
+    filter: blur(8px);
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+}
+
+@keyframes fadeUpSoft {
+  from {
+    opacity: 0.01;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes settleZoom {
+  from {
+    opacity: 0.01;
+    transform: scale(1.035) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.anim-nav {
+  animation: navSlideIn 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-blur-rise {
+  animation: blurRise 0.65s cubic-bezier(0.16, 1, 0.3, 1) 0.03s both;
+}
+
+.anim-fade-1 {
+  animation: fadeUpSoft 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.09s both;
+}
+
+.anim-fade-2 {
+  animation: fadeUpSoft 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.14s both;
+}
+
+.anim-fade-3 {
+  animation: fadeUpSoft 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.19s both;
+}
+
+.anim-settle-zoom {
+  animation: settleZoom 0.9s cubic-bezier(0.16, 1, 0.3, 1) 0.08s both;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tactile focus ring matching ceramic-daylight ink */
+.focus-ink:focus-visible {
+  outline: 2px solid rgba(15, 30, 46, 0.38);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .anim-nav,
+  .anim-blur-rise,
+  .anim-fade-1,
+  .anim-fade-2,
+  .anim-fade-3,
+  .anim-settle-zoom {
+    animation: none !important;
+  }
 }
