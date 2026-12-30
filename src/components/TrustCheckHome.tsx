@@ -10,8 +10,8 @@ import {
   type WorkbenchAnalysis,
 } from "@/lib/trustcheck-demo";
 import { TrustCheckNavbar } from "@/components/TrustCheckNavbar";
-import { ExplodedPhoneHero } from "@/components/ExplodedPhoneHero";
-import { ForensicWorkbench } from "@/components/ForensicWorkbench";
+import { SpotKatHero } from "@/components/SpotKatHero";
+import { SpotKatSections } from "@/components/SpotKatSections";
 import { TrustCheckFooter } from "@/components/TrustCheckFooter";
 
 const MAX_SCREENSHOT_BYTES = 3 * 1024 * 1024;
@@ -89,15 +89,20 @@ export function TrustCheckHome() {
           if (i === total) {
             setIsStreaming(false);
           }
-        }, i * 260);
+        }, i * 240);
         streamTimersRef.current.push(timerId);
       }
     },
     [clearStreamTimers],
   );
 
-  const scrollToWorkbench = useCallback(() => {
-    const el = document.getElementById("meja-forensik");
+  const scrollToResult = useCallback(() => {
+    const el = document.getElementById("hasil-bedah");
+    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
+  const scrollToLookup = useCallback(() => {
+    const el = document.getElementById("cek-bukti");
     el?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
 
@@ -105,12 +110,12 @@ export function TrustCheckHome() {
     (file: File) => {
       if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
         setScreenshotError("Format gambar harus JPG, PNG, atau WEBP.");
-        scrollToWorkbench();
+        scrollToLookup();
         return;
       }
       if (file.size > MAX_SCREENSHOT_BYTES) {
         setScreenshotError("Ukuran screenshot melebihi batas 3 MB. Kompres gambar lalu coba lagi.");
-        scrollToWorkbench();
+        scrollToLookup();
         return;
       }
 
@@ -121,9 +126,9 @@ export function TrustCheckHome() {
       setScreenshotUrl(nextUrl);
       setInputType("screenshot");
       setActivePresetId(null);
-      scrollToWorkbench();
+      scrollToLookup();
     },
-    [screenshotUrl, scrollToWorkbench],
+    [screenshotUrl, scrollToLookup],
   );
 
   const handleRemoveScreenshot = useCallback(() => {
@@ -141,9 +146,9 @@ export function TrustCheckHome() {
       setQuickQuery(preset.sampleText);
       setEmergencyChecked(false);
       animateAgentResult(preset.result);
-      scrollToWorkbench();
+      scrollToResult();
     },
-    [animateAgentResult, scrollToWorkbench],
+    [animateAgentResult, scrollToResult],
   );
 
   const executeCheck = useCallback(
@@ -160,6 +165,7 @@ export function TrustCheckHome() {
       if (matchedPreset) {
         setActivePresetId(matchedPreset.id);
         animateAgentResult(matchedPreset.result);
+        scrollToResult();
         return;
       }
 
@@ -179,8 +185,9 @@ export function TrustCheckHome() {
         screenshotName: screenshotFile?.name,
       });
       animateAgentResult(computed);
+      scrollToResult();
     },
-    [animateAgentResult, handleSelectPreset, inputText, inputType, screenshotFile],
+    [animateAgentResult, handleSelectPreset, inputText, inputType, screenshotFile, scrollToResult],
   );
 
   const handleQuickSubmit = useCallback(
@@ -192,9 +199,8 @@ export function TrustCheckHome() {
       } else {
         executeCheck();
       }
-      scrollToWorkbench();
     },
-    [executeCheck, scrollToWorkbench],
+    [executeCheck],
   );
 
   const handleSubmitClarification = useCallback(
@@ -214,7 +220,7 @@ export function TrustCheckHome() {
   );
 
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+    <div className="flex min-h-screen flex-col bg-[#f8fafc] text-[#1e293b]">
       <TrustCheckNavbar
         demoRole={demoRole}
         onSelectRole={handleSelectRole}
@@ -222,7 +228,7 @@ export function TrustCheckHome() {
       />
 
       <main className="flex-1">
-        <ExplodedPhoneHero
+        <SpotKatHero
           quickQuery={quickQuery}
           onQuickQueryChange={setQuickQuery}
           onQuickSubmit={handleQuickSubmit}
@@ -231,7 +237,7 @@ export function TrustCheckHome() {
           activePresetId={activePresetId}
         />
 
-        <ForensicWorkbench
+        <SpotKatSections
           inputType={inputType}
           onInputTypeChange={setInputType}
           inputText={inputText}

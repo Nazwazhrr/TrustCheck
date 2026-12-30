@@ -203,7 +203,66 @@ create table public.rate_limits (
   hit_count integer not null default 1 check (hit_count >= 1)
 );
 
+-- Trigger otomatis untuk scam_reports.updated_at
+create or replace function private.set_updated_at()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_scam_reports_updated_at on public.scam_reports;
+create trigger trg_scam_reports_updated_at
+  before update on public.scam_reports
+  for each row execute function private.set_updated_at();
+
+-- Atomic Rate Limiter (Server-Only via service_role RPC — anti race condition)
+create or replace function public.consume_rate_limit(
+  p_key text,
+  p_limit integer default 20,
+  p_window_seconds integer default 60
+)
+returns table (allowed boolean, current_count integer, reset_at timestamptz)
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_now timestamptz := now();
+  v_row public.rate_limits%rowtype;
+begin
+  insert into public.rate_limits as rl (key, window_start, hit_count)
+  values (p_key, v_now, 1)
+  on conflict (key) do update
+    set hit_count = case
+      when rl.window_start + make_interval(secs => p_window_seconds) <= v_now then 1
+      else rl.hit_count + 1
+    end,
+    window_start = case
+      when rl.window_start + make_interval(secs => p_window_seconds) <= v_now then v_now
+      else rl.window_start
+    end
+  returning * into v_row;
+
+  return query select
+    (v_row.hit_count <= p_limit),
+    v_row.hit_count,
+    (v_row.window_start + make_interval(secs => p_window_seconds));
+end;
+$$;
+
+revoke execute on function public.consume_rate_limit(text, integer, integer) from public, anon, authenticated;
+grant execute on function public.consume_rate_limit(text, integer, integer) to service_role;
+
 -- Public Read-Only View (Bebas PII)
+-- Catatan: View ini sengaja berjalan dengan hak pemilik view (bukan security_invoker)
+-- karena SELECT langsung ke public.scam_reports dicabut dari role anon demi isolasi kolom PII
+-- (identifier_hash, user_note, evidence_image_path). View ini hanya memproyeksikan kolom publik
+-- untuk baris berstatus published_indication.
 create or replace view public.public_scam_reports as
 select
   id,
@@ -267,4 +326,38 @@ create policy audit_actions_select_authenticated on public.audit_actions
     actor_id = (select auth.uid())
     or (select private.is_real_moderator())
     or ((select private.is_demo_moderator()) and is_demo = true)
+  );
+
+-- 7. Private Storage Bucket untuk Screenshot Bukti Opt-In (<= 3 MB)
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'evidence-images',
+  'evidence-images',
+  false,
+  3145728,
+  array['image/jpeg', 'image/png', 'image/webp']
+)
+on conflict (id) do update
+set
+  public = excluded.public,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists evidence_images_moderator_read on storage.objects;
+create policy evidence_images_moderator_read on storage.objects
+  for select to authenticated
+  using (
+    bucket_id = 'evidence-images'
+    and (
+      (select private.is_real_moderator())
+      or ((select private.is_demo_moderator()) and name like 'demo/%')
+    )
+  );
+
+drop policy if exists evidence_images_owner_read on storage.objects;
+create policy evidence_images_owner_read on storage.objects
+  for select to authenticated
+  using (
+    bucket_id = 'evidence-images'
+    and (storage.foldername(name))[1] = (select auth.uid()::text)
   );

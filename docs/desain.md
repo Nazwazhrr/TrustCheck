@@ -1,105 +1,80 @@
-# TrustCheck — Sistem Desain Final v5 (`Exploded Phone Forensic`)
+# TrustCheck — Sistem Desain Final v6 (`Slate Cobalt Trust`)
 
 > **Acuan Tunggal Tim Frontend** untuk seluruh halaman TrustCheck (`/`, `/reports`, `/moderation`, `/history`, `/login`, `/privacy`).  
-> **Konsep Terkunci:** **Exploded Phone Forensic** *(mengadaptasi gaya storytelling fisik Hollin × Orrell Watch Repair × Emberbun + aturan `craft.md` & `review.md` dari `Motionsites-AI/claude-skill`)*.  
-> **Pendekatan Hero Terkunci:** **Pendekatan C** — 1 aset visual HP terbelah 4 lapis resolusi tinggi + efek *pointer parallax* halus & *settle-zoom* + penunjuk HTML tajam (`01 · Pesan pancingan`, `02 · Jebakan .apk tersembunyi`). Cepat, tajam, aman untuk sprint 8 hari, dan ringan di HP.
+> **Gaya Terkunci:** **Slate Cobalt Trust × Story Band Rhythm** *(mengadaptasi ritme pita warna bergantian, kartu taktil manusiawi, tipografi geometris ramah, dan keterbacaan bersih yang sudah diimplementasikan pada Halaman Utama `/`)*.  
+> **Aturan Permukaan:** Warna **solid bersih & tegas** — **tanpa glassmorphism buram** (kecuali blur ringan `bg-[#f8fafc]/95 backdrop-blur-sm` pada header sticky), **tanpa border hitam tebal** (gunakan `border-[#1e293b]/10` + bayangan lembut), dan **tanpa sorotan teks pelangi** di anatomi pesan.
 
 ---
 
-## 1. Aturan Emas Visual (`Motionsites-AI/claude-skill`)
+## 1. Token Warna Resmi (`src/app/globals.css` & Komponen Aktual)
 
-1. **Satu Fokus Bersih di Layar Pertama (Nol Kotak Kartu SaaS di Hero!):**
-   - Hero hanya memuat: Top Bar minimalis + Judul Editorial Serif + Subjudul 1 baris + 1 *Input Pill* (lengkap dengan ikon upload screenshot ≤ 3 MB & tombol `Bedah ↗`) + Objek Fisik HP Terbelah 4 Lapis dengan 2 garis penunjuk tipis di udara terbuka.
-   - **Dilarang keras** menaruh kotak widget dashboard (`94/100`, progress bar, atau kartu notifikasi melayang) di dalam layar pertama! Seluruh hasil bedah berada di **Ruang Kerja Forensik** tepat di bawah hero.
-2. **Permukaan & Radius Konsisten (Nol Kotak Kaku 2015):**
-   - Tombol & input utama: **pill (`rounded-full`)**.
-   - Kartu ruang kerja & panel konten di bawah hero: **sudut membulat lega (`rounded-[24px]` s.d. `rounded-[28px]`)**, border tipis `1px solid rgba(16,32,48,0.08)`, bayangan studio sangat lembut (`0 12px 36px -16px rgba(16,32,48,0.10)`).
-3. **Koreografi Masuk & Responsif (`craft.md`):**
-   - Urutan masuk: Top Bar turun tipis (`-12px → 0`) → Judul *blur-rise* (`blur(10px) → 0`, `0.85s cubic-bezier(0.16,1,0.3,1)`) → Input pill naik halus → Objek HP *settle-zoom* (`scale(1.04 → 1)`, `1.4s`) + *pointer parallax* lembut (nonaktif otomatis pada `(hover: none)` & `prefers-reduced-motion: reduce`).
-   - Pastikan **rest state selalu terlihat** (`opacity: 1` jika JS/animasi gagal) dan tidak ada *flash* warna salah pada `html, body`.
-
----
-
-## 2. Token Warna & Tipografi
-
-### 2.1 Palet Warna (Ceramic Mist Daylight — Segar, Bersih, Kredibel)
-| Token | Hex / Nilai | Penggunaan |
+| Peran / Token | Hex / Nilai | Pemakaian Nyata di UI |
 | :--- | :--- | :--- |
-| `--bg-canvas` | `#E7EFF2` → `#F4F7F8` | Kanvas hero *ceramic-mist* lembut (gradien halus vertikal/diagonal) |
-| `--bg-workspace` | `#FFFFFF` | Kanvas ruang kerja & halaman konten (`/reports`, `/moderation`, `/history`) |
-| `--bg-subtle` | `#F5F7F9` | Permukaan panel sekunder, tab tidak aktif, kotak bukti teks |
-| `--ink-primary` | `#0F1E2E` | Teks utama, headline serif, tombol CTA primer (`Bedah ↗`, `Coba Demo`, `Laporkan`) |
-| `--ink-muted` | `#526476` | Subjudul, metadata, label sekunder (kontras ≥ 4.5:1 di atas putih & mist) |
-| `--accent-danger` | `#D92D20` | Indikasi risiko tinggi (`.APK`, kail phishing, tombol darurat 5 menit) |
-| `--accent-warn` | `#D97706` | Indikasi waspada / tekanan waktu |
-| `--accent-clarify` | `#1D4ED8` | Status Klarifikasi Adaptif AI (butuh info tambahan) |
-| `--accent-safe` | `#15803D` | Status aman / Webhook berhasil terkirim / terverifikasi |
-| `--border-hairline` | `rgba(15, 30, 46, 0.10)` | Garis pemisah & bingkai kartu halus |
-
-### 2.2 Sistem Tipografi (Maks. 2 Keluarga Utama + 1 Mono Teknis)
-- **Display / Headline & Brand:** **`Instrument Serif`** (weight `400`, tracking `-0.03em`, line-height `0.98`, ukuran hero `clamp(42px, 5.4vw, 76px)`). Memberi karakter editorial kelas studio seperti *Orrell Watch Repair*.
-- **UI & Body:** **`Inter`** (weight `400 / 500 / 600`, body `15px–16px`, line-height `1.55`, tombol `13.5px–14px` weight `500`).
-- **Teknis / Forensik:** **`JetBrains Mono`** (`11px–13px`, `font-variant-numeric: tabular-nums`) khusus untuk target tersamar (`jnt-cek-paket[.]xyz`), skor `94/100`, log SSE `tool_calling`, dan durasi `ms`.
+| **Kanvas Utama** | `#F8FAFC` | Latar Hero, Band Hasil Bedah, Band Bento Aksi, Banner Arsip, Header sticky |
+| **Pita Sekunder (Icy Mist)** | `#E8EEF5` | Latar Band *Cara Kerjanya*, Band *Cek Bukti*, kartu *Penyelamatan cepat*, pill chip tidak aktif, kotak `Anatomi Bukti Pesan` |
+| **Hover Mist / Sorotan Teks** | `#D9E3F0` | Status hover tombol `#E8EEF5` & highlight netral untuk frasa tekanan urgensi/uang |
+| **Surface Kartu Bersih** | `#FFFFFF` | Kartu Polaroid, 3 kartu kipas *Cara Kerjanya*, floating stat pill `94/100`, kotak form input, Banner Arsip |
+| **Brand Ink Utama (Deep Slate)** | `#1E293B` (hover `#334155`) | Headline, teks primer, CTA primer, ombak pemisah Hero, Band Polaroid penuh, kartu kiri *Rencana & Jejak AI Agent*, Footer 3 kolom |
+| **Aksen Aksi (Cobalt Blue)** | `#3B66D4` (hover `#2D54B8`) | Kartu *Human-in-the-Loop* (`Laporkan atau tandai aman`), label `02 · AI Agent` & `HITL`, badge aktif `User` |
+| **Teks Sekunder / Muted** | `#64748B` | Subjudul, deskripsi langkah, metadata, label form |
+| **Darurat / Peringatan** | `#D92D20` (hover `#B42318`) | Tab *Darurat 5 Mnt*, checkbox *"Sudah terlanjur klik/transfer"*, hotline bank & tombol *Catat Aktivasi Darurat* |
+| **Border Halus** | `border-[#1e293b]/10` (`rgba(30, 41, 59, 0.10)`) | Bingkai tipis seluruh kartu, pemisah header/divider tanpa kesan kaku |
 
 ---
 
-## 3. Implementasi Hero Pendekatan C (`/` Layar Pertama)
+## 2. Tipografi & Komponen Global (`src/app/layout.tsx`)
 
-- **Top Bar (tinggi `72px`, `max-w-[1320px]`):**
-  - Kiri: Mark SVG geometris **shield-lens** + wordmark **`TrustCheck`** (*Instrument Serif*, `22px`, `#0F1E2E`).
-  - Tengah (desktop ≥ 768px): 4 link renggang bersih (`Periksa`, `Laporan`, `Riwayat`, `Moderasi` + titik kecil jumlah antrean). Di HP `< 768px`: tombol burger halus → *bottom sheet / frosted drawer*.
-  - Kanan: 1 pill solid `#0F1E2E` teks putih **`Coba Demo`** (membuka menu cepat 1-klik `Demo User` / `Demo Moderator` atau langsung loncat ke kasus demo).
-- **Grid Hero 2 Kolom (`lg:grid-cols-12`, `min-h-[calc(100svh-72px)]`):**
-  - **Kiri (5 kolom):**
-    - Headline 2 baris: **`Begini cara jebakan` / `itu bersembunyi.`**
-    - Subjudul 2 baris: *"Tempel chat WA, tautan .apk, screenshot, atau rekening — AI Agent membedahnya sebelum kamu klik."*
-    - **Input Pill Utama:** `rounded-full bg-white/90 backdrop-blur-md shadow-[0_14px_34px_-12px_rgba(15,30,46,0.16)] border border-white` berisi:
-      - Tombol ikon upload screenshot (`≤ 3 MB`) di kiri,
-      - Input teks fleksibel (`Tempel pesan WA, link, atau rekening...`),
-      - Tombol pill solid `#0F1E2E` **`Bedah`** dengan lingkaran putih panah `↗` di kanan.
-    - Di bawah input pill: baris 4 *micro-chip* demo super tenang (`File .apk`, `Link Phishing`, `Olshop DP`, `Klarifikasi AI`) agar juri & voter QR bisa tes 1 klik.
-  - **Kanan (7 kolom — Pendekatan C):**
-    - Aset visual HP terbelah 4 lapis bersih tanpa bingkai browser palsu (diletakkan di `public/trustcheck-exploded-hero.webp` / `.jpg`, menyatu mulus ke warna `#E7EFF2` memakai *radial edge mask*).
-    - Efek *pointer parallax* ringan (`±8px` mengikuti kursor di desktop, nonaktif di layar sentuh).
-    - 2 penunjuk HTML tajam (*floating pointer callout*, tanpa kotak besar!): **`01 · Pesan pancingan`** & **`02 · Jebakan .apk tersembunyi`**.
-- **Baris Bawah Hero:** Kiri `↓ Gulir ke meja forensik`, kanan `Indikasi risiko awal · Data sintetis`.
+### 2.1 Tiga Keluarga Font Resmi
+1. **Heading / Display & Wordmark (`.font-heading`):** **`Plus Jakarta Sans`** (`weight: 600, 700, 800`)
+   - H1 Hero: `clamp(40px, 5vw, 68px)`, `font-extrabold`, `leading-[1.03]`, `tracking-[-0.035em]`.
+   - H2 Section: `32px–44px`, `font-extrabold`, `leading-[1.08]`, `tracking-[-0.03em]`.
+   - H3 Kartu Bento / Subbagian: `18px–28px`, `font-bold` / `font-extrabold`.
+2. **Body & UI (`.font-sans`):** **`Inter`** (`weight: 400, 500, 600, 700`), `14px–17px`, `leading-[1.55–1.65]`.
+3. **Teknis / Forensik (`.font-mono`):** **`JetBrains Mono`** (`weight: 400, 500`, `.tabular` `tabular-nums`) — dipakai untuk ekstensi `.apk`, target tersamar, tag `Risk Floor ≥75`, `[DIISOLASI]`, nama tool SSE (`deterministic_extractor()`), durasi `ms`, dan kotak draf laporan IASC OJK.
 
----
+### 2.2 Global Header (`TrustCheckNavbar`) & Footer (`TrustCheckFooter`)
+- **Navbar (`h-[76px]`, `max-w-[1280px] px-5 sm:px-10`):**
+  - **Kiri:** Logo pin-shield SVG `#1E293B` + wordmark `TrustCheck` (`Plus Jakarta Sans 800`, `21px`).
+  - **Tengah (Desktop ≥ 768px):** 4 tautan (`Periksa`, `Laporan`, `Riwayat`, `Moderasi` + badge bulat angka antrean). Item aktif memakai pill `bg-[#e8eef5] font-semibold text-[#1e293b]`.
+  - **Kanan:** *Segmented toggle* `Tamu | User` (`bg-[#e8eef5] p-1 rounded-full`) + tombol pill **`Coba Demo`** (`bg-[#1e293b] text-white rounded-full min-h-[42px]`) yang membuka dropdown (`Demo User`, `Demo Moderator`, `Login / Daftar → /login`). Mobile `< 768px` memakai tombol burger `44×44px`.
+- **Footer Penuh (`bg-[#1e293b] text-white`):** Grid 3 kolom (*TrustCheck*, *Halaman & Akses*, *Privasi & Batasan*) + baris hak cipta & rujukan `IASC OJK (157)`.
 
-## 4. Blueprint 6 Halaman & Responsif Mobile (`390×844`)
-
-### 4.1 Ruang Kerja Forensik (`/` di bawah Hero — Transisi *Sheet* Melengkung `rounded-t-[36px] bg-white`)
-1. **Bar Mode Input (4 Tab Pill Halus):** `Pesan WA` · `Tautan` · `Screenshot ≤3MB` · `Nomor / Rekening`, plus amplop pratinjau screenshot buram (*click-to-reveal*) & checkbox *Sudah terlanjur klik/transfer*.
-2. **Grid Hasil 2 Kolom (`lg:grid-cols-12`, gap `28px`):**
-   - **Kiri (7 kolom) — Lembar Bedah Bukti:**
-     - Header skor tabular (`94 / 100`, badge kategori, `Risk Floor aktif` jika berlaku, target tersamar, jumlah laporan serupa) + **bar spektrum risiko tipis 6px terkalibrasi** (bukan donat progres generik).
-     - **Anatomi Pesan:** Teks pesan dengan sorotan interaktif (URL di-*defang* dalam pil merah lembut, kalimat paksaan waktu disorot kuning lembut, *prompt injection* dicoret & dilabeli `DIISOLASI`).
-     - Jika agen memanggil `request_clarification`: tampil **Panel Klarifikasi Adaptif** (aksen biru `#1D4ED8`) dengan 2 pertanyaan + input balasan untuk melanjutkan sesi via `parent_check_id`.
-   - **Kanan (5 kolom) — Jejak Agen & Keputusan Manusia:**
-     - **Kartu Rencana & Live SSE Trace (`#0F1E2E` dark ink surface, `rounded-[24px]`):** Menampilkan **`Rencana Agen`** di bagian atas + log langkah *tool calling* secara berurutan (`ms`, status `✓` / `menunggu manusia`, label `gemini` / `fallback_deterministic`).
-     - **Kartu Keputusan Manusia (HITL):**
-       - Switcher **`Skrip Balas`** vs **`Darurat 5 Mnt`** (pilihan bank BCA/BRI/Mandiri/BNI/E-Wallet + checklist langkah penyelamatan).
-       - Catatan privat moderator + opt-in simpan screenshot.
-       - Tombol aksi jelas: Primer **`Laporkan ke Moderator`** (solid `#0F1E2E`), Sekunder **`Tandai Aman`** (border halus).
-       - Setelah klik *Laporkan*: muncul konfirmasi **`Webhook Discord/Telegram Terkirim`** + kotak **Draf Laporan Resmi Siap Salin** (1-klik salin untuk kanal pengaduan IASC OJK / bank).
-
-### 4.2 Halaman Lainnya (100% Satu Bahasa Visual)
-- **`/reports` (Arsip Publik):** Header bersih + bar pencarian aman (HMAC) & filter pil kategori + daftar kartu horizontal *clean* (`rounded-[20px]`, menampilkan `masked_identifier`, skor tabular, kategori, `public_summary`, `similar_count`, dan badge `Data Demo` jika sandbox).
-- **`/moderation` (Antrean Moderasi):** Banner penanda jelas jika sedang login sebagai `Mode Demo Moderator (Sandbox)` + tombol `Reset Demo`. Layout 2 kolom: daftar antrean `pending_review` di kiri, detail bukti + amplop screenshot buram + kandidat duplikat + tombol **`Approve Publish`** (hijau/gelap), **`Merge Duplicate`** (amber), **`Dismiss`** (abu) di kanan.
-- **`/history` (Riwayat):** Daftar baris bersih dengan filter status (`Semua`, `Dilaporkan`, `Ditandai Aman`, `Klarifikasi`, `Darurat`), waktu, target tersamar, dan skor.
-- **`/login` (Masuk & Demo):** Kanvas *ceramic-mist* lembut dengan 1 kartu putih bersih `rounded-[28px]` di tengah: form email/password + pemisah + 2 tombol 1-klik **`Masuk Demo User`** & **`Masuk Demo Moderator`**.
-- **`/privacy` (Privasi & UU PDP):** Layout artikel editorial bersih (`max-w-[720px]`) menjelaskan prinsip indikasi awal, HMAC-SHA256, opt-in screenshot, dan aturan data sintetis.
-
-### 4.3 Aturan Wajib Mobile (`390×844` — Juri & Voter QR Poster)
-- **Nol *horizontal scroll*** (`overflow-x: clip` pada root).
-- Di HP, Hero menyusun rapi 1 kolom: Judul & Input Pill di atas, gambar HP terbelah di bawahnya (atau tampil proporsional `aspect-[16/10]`) agar input langsung terjangkau jempol tanpa perlu scroll jauh.
-- Semua tombol & tab punya target sentuh minimal **`44px`**.
-- Tab input 4 mode pas di layar `390px` tanpa terpotong di tepi kanan.
+### 2.3 Standar Bentuk, Radius & Aksi
+- **Tombol & Input:** selalu **pill (`rounded-full`)** dengan tinggi sentuh minimum **`42px–46px`** (`34px–38px` khusus pil bank/kasus mikro). Tombol CTA utama sering menyertakan lingkaran panah `ArrowRight` (`bg-white/16` di tombol gelap, atau `bg-[#1e293b] text-white` di tombol putih).
+- **Kartu:** sudut membulat besar **`rounded-[24px]` s.d. `rounded-[28px]`**, bayangan studio lembut (`shadow-[0_18px_46px_-22px_rgba(30,41,59,0.16)]`), **nol border tebal > 1px**, **nol ikon klise AI** (hindari *sparkles* atau lingkaran centang hijau neon).
+- **Seragamkan Sorotan Anatomi Pesan:** URL *defang* memakai `bg-white px-2 py-0.5 font-mono text-[#1e293b] underline decoration-[#1e293b]/35`; tekanan urgensi memakai `bg-[#d9e3f0]/80`; *prompt injection* dicoret netral dengan tag `[DIISOLASI]`.
 
 ---
 
-## 5. Checklist QA Visual Sebelum Deploy (`review.md`)
-- [ ] Nol error console, nol request gagal (404/500), nol *horizontal overflow* di `1440×900` & `390×844`.
-- [ ] Font `Instrument Serif`, `Inter`, dan `JetBrains Mono` termuat penuh (bukan fallback sistem).
-- [ ] Hero 100% bebas kotak widget SaaS, aset HP menyatu mulus ke latar `#E7EFF2` tanpa bingkai browser palsu.
-- [ ] Seluruh alur interaktif bekerja mulus: 4 preset demo, *agent_plan* adaptif, klarifikasi, *Skrip Balas*, *Darurat 5 Mnt*, *Laporkan + Webhook + Draf Laporan Resmi*, dan responsif HP.
+## 3. Struktur 7 Band Halaman Utama (`/`) — Acuan Proporsi & Irama
+
+1. **Band 1 — Hero (`#F8FAFC`):** Kiri (`max-w-[580px]`): Headline 3 baris + subjudul + *Input Pill* (`ImagePlus`, input teks, tombol `Bedah →`) + 4 chip preset demo (`File .apk`, `Link Phishing`, `Olshop DP`, `Klarifikasi AI`). Kanan: foto daylight bersih (`/hero-trustcheck.jpg`) yang memudar lembut ke kiri + ombak kurva SVG `#1E293B` di bawah (`min-h-[calc(100svh-76px)]`).
+2. **Band 2 — Kartu Kasus Polaroid (`#1E293B`):** 4 kartu Polaroid miring lembut (`lg:-rotate-2`, `lg:rotate-1`, lurus saat hover) berisi foto `4:3`, badge skor di pojok foto, judul kasus, dan subjudul biru `#3B66D4`.
+3. **Band 3 — Cara Kerjanya (`#E8EEF5`):** Kiri: 3 langkah bernomor lingkaran `#1E293B`. Kanan: 3 kartu kipas berfoto dengan `border-[#1e293b]/10` + bayangan studio lembut (tanpa bezel hitam tebal).
+4. **Band 4 — Hasil Bedah (`#F8FAFC`, `#hasil-bedah`):** Kiri: foto berbingkai `rounded-[28px]` + floating pill putih `94/100` (hanya angka + ringkasan 1 baris). Kanan: judul hasil, ringkasan, metadata, bar spektrum 5px `#1E293B`, kotak `Anatomi Bukti Pesan` (atau Panel Klarifikasi biru `#3B66D4` saat `needsClarification`), pil indikator klik-detail, dan 2 CTA pill.
+5. **Band 5 — Multi-Input Pemeriksaan (`#E8EEF5`, `#cek-bukti`):** Terpusat (`max-w-[820px]`): 4 tab pill mode (`Pesan WA`, `Tautan`, `Screenshot ≤3MB`, `Nomor / Rekening`), textarea, amplop screenshot buram (*Lihat/Tutup*, *Hapus*), checkbox mode darurat `#D92D20`, tombol `Unggah Gambar` & `Bedah Bukti →`.
+6. **Band 6 — Bento Aksi & Transparansi (`#F8FAFC`, `#bento-aksi`):** Grid `items-stretch` 2 kolom sama tinggi rata bawah (`lg:grid-cols-12`):
+   - Kiri (`6 col`, `bg-[#1e293b]`): `Rencana & Jejak AI Agent` (daftar langkah bernomor `01–04` tanpa ikon centang neon) + link ke `/reports`.
+   - Kanan Atas (`bg-[#3b66d4]`): Gerbang *Human-in-the-Loop* (`Laporkan atau tandai aman`), input catatan privat, opt-in screenshot, konfirmasi `Webhook OK`, dan kotak `Draf Laporan Resmi`.
+   - Kanan Bawah (`bg-[#e8eef5]`, `flex-1`): `Penyelamatan cepat` dengan switcher `Skrip Balas` vs `Darurat 5 Mnt` (5 pil bank + IASC OJK + checklist).
+7. **Band 7 — Banner Arsip (`#F8FAFC`):** 1 kartu putih `rounded-[28px]` dengan logo + ajakan cek `/reports` & `/privacy`, lalu masuk Footer penuh `#1E293B`.
+
+---
+
+## 4. Panduan Menyelaraskan 5 Halaman P0 Lainnya (Untuk Tim)
+
+Gunakan komponen global **`TrustCheckNavbar`** + **`TrustCheckFooter`**, kontainer `max-w-[1280px] px-5 sm:px-10`, dan aturan visual berikut agar seluruh halaman terasa satu produk:
+
+- **`/reports` (Arsip Laporan Publik):** Header band `#E8EEF5` dengan headline `font-heading font-extrabold` + bar pencarian pill aman (HMAC) + pil filter kategori (`bg-[#1e293b]` aktif, `bg-white` tidak aktif) + toggle `Produksi | Sandbox Demo`; area konten `#F8FAFC` menampilkan kartu `rounded-[24px] bg-white border border-[#1e293b]/10` dengan skor tabular `#1E293B`, target tersamar `font-mono`, dan jumlah laporan serupa.
+- **`/moderation` (Antrean Moderasi Lapis 2):** Banner penanda mode `#1E293B` (atau `#3B66D4` saat `Demo Moderator`) + tombol pill `Reset Data Demo`; pil filter status; tata letak 2 kolom (`5 col` antrean kartu putih di `#E8EEF5` kiri + `7 col` panel inspeksi detail, amplop screenshot buram, dan 3 tombol pill keputusan: `Approve & Terbitkan`, `Gabung Duplikat`, `Tolak / False Positive` di kanan).
+- **`/history` (Riwayat Pemeriksaan):** Header band `#E8EEF5` + filter status pill + tombol `+ Pemeriksaan Baru`; daftar kartu baris `rounded-[22px] bg-white` di atas `#F8FAFC` dengan aksi langsung (`Lanjutkan Klarifikasi →` atau `Lihat Ringkasan & Draf`).
+- **`/login` (Masuk, Daftar & Demo 1-Klik):** Kanvas `#E8EEF5` berpusat dengan 1 kartu utama `rounded-[28px] bg-white shadow-[0_22px_50px_-20px_rgba(30,41,59,0.16)]` (`max-w-[460px]`): tab pill `Masuk | Daftar Akun`, input `rounded-full` / `rounded-[16px]`, dan kotak `#F8FAFC` untuk 2 tombol 1-klik (`Masuk Demo User` & `Masuk Demo Moderator`).
+- **`/privacy` (Privasi & UU PDP):** Header band `#E8EEF5` + konten artikel editorial bersih (`max-w-[760px]` di atas `#F8FAFC`) dengan daftar kartu ringkas bernomor `01–04` (lingkaran `#1E293B`) seperti band *Cara Kerjanya* dan 2 tombol pill navigasi balik.
+
+---
+
+## 5. Checklist QA Sebelum Merge / Deploy
+- [ ] Nol sisa warna di luar palet **Slate Cobalt Trust** (`#F8FAFC`, `#E8EEF5`, `#1E293B`, `#3B66D4`, `#64748B`, dan `#D92D20` khusus darurat).
+- [ ] Nol efek kaca buram yang menyamarkan keterbacaan teks, nol border tebal > `1px` pada kartu konten.
+- [ ] Nol *horizontal scroll* pada `1440×900` & `390×844` (`overflow-x: clip`), semua tombol/tab mobile ≥ `44px`.
+- [ ] Font **`Plus Jakarta Sans`**, **`Inter`**, dan **`JetBrains Mono`** termuat penuh + nol error console & `npm run build` lulus.

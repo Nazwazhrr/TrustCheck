@@ -4,26 +4,24 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
-  Check,
-  CheckCircle2,
+  ArrowRight,
+  ArrowUpRight,
+  ChevronDown,
   ClipboardCheck,
   Copy,
   Eye,
   EyeOff,
-  FileWarning,
   ImagePlus,
-  Info,
   Loader2,
   Lock,
-  MessageSquareWarning,
+  PenLine,
   PhoneCall,
   Send,
   ShieldAlert,
-  ShieldCheck,
-  Sparkles,
   Trash2,
   UserCheck,
   Webhook,
+  X,
 } from "lucide-react";
 import type { InputType, ToolTraceItem } from "@/lib/agent/types";
 import {
@@ -59,6 +57,8 @@ interface ForensicWorkbenchProps {
   demoRole: DemoRole;
   onQuickDemoUser: () => void;
   onReportSubmitted: () => void;
+  composerOpen: boolean;
+  onComposerOpenChange: (open: boolean) => void;
 }
 
 const INPUT_TABS: { id: InputType; label: string; placeholder: string }[] = [
@@ -72,21 +72,23 @@ const INPUT_TABS: { id: InputType; label: string; placeholder: string }[] = [
     id: "url",
     label: "Tautan",
     placeholder:
-      "Tempel tautan mencurigakan, misal http://jnt-cek-paket.xyz/Resi_882.apk (aman, tidak dibuka di perangkatmu)...",
+      "Tempel tautan mencurigakan, misal http://jnt-cek-paket.xyz/Resi_882.apk...",
   },
   {
     id: "screenshot",
     label: "Screenshot ≤3MB",
     placeholder:
-      "Tambahkan catatan singkat soal screenshot yang diunggah (opsional), lalu klik Bedah Bukti Sekarang...",
+      "Tambahkan catatan singkat untuk screenshot (opsional), lalu klik Bedah Bukti...",
   },
   {
     id: "bank_account",
     label: "Nomor / Rekening",
     placeholder:
-      "Masukkan nomor HP atau nomor rekening + kronologi singkat transaksi...",
+      "Masukkan nomor HP atau nomor rekening beserta kronologi singkat...",
   },
 ];
+
+type InspectorTab = "decision" | "agent" | "emergency";
 
 export function ForensicWorkbench({
   inputType,
@@ -110,14 +112,18 @@ export function ForensicWorkbench({
   demoRole,
   onQuickDemoUser,
   onReportSubmitted,
+  composerOpen,
+  onComposerOpenChange,
 }: ForensicWorkbenchProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("decision");
   const [revealEnvelope, setRevealEnvelope] = useState(false);
-  const [selectedIndicatorId, setSelectedIndicatorId] = useState<string | null>(null);
-  const [selectedSegmentNote, setSelectedSegmentNote] = useState<string | null>(null);
+  const [expandedFindingId, setExpandedFindingId] = useState<string | null>(
+    analysis.indicatorDetails[0]?.id ?? null,
+  );
+  const [activeSegmentNote, setActiveSegmentNote] = useState<string | null>(null);
   const [clarificationReply, setClarificationReply] = useState("");
-  const [actionTab, setActionTab] = useState<"script" | "emergency">("script");
   const [selectedBank, setSelectedBank] = useState<BankEmergencyGuide["id"]>("BCA");
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
   const [emergencyRecordedAt, setEmergencyRecordedAt] = useState<string | null>(null);
@@ -135,10 +141,10 @@ export function ForensicWorkbench({
     webhookTime?: string;
   }>({ status: "idle" });
 
-  // Reset per-analysis transient UI state when a new analysis session begins
+  // Reset per-session transient state cleanly
   useEffect(() => {
-    setSelectedIndicatorId(analysis.indicatorDetails[0]?.id ?? null);
-    setSelectedSegmentNote(null);
+    setExpandedFindingId(analysis.indicatorDetails[0]?.id ?? null);
+    setActiveSegmentNote(null);
     setClarificationReply("");
     setReportState({ status: "idle" });
     setNeedLoginPrompt(false);
@@ -152,14 +158,21 @@ export function ForensicWorkbench({
     }
   }, [analysis.id, analysis.indicatorDetails, analysis.suggestedAction.recommendedBankChannel]);
 
+  // Show live agent trace automatically whenever streaming starts
+  useEffect(() => {
+    if (isStreaming) {
+      setInspectorTab("agent");
+    }
+  }, [isStreaming]);
+
   // Switch directly to emergency tab if user ticks "Sudah terlanjur klik/transfer"
   useEffect(() => {
     if (emergencyChecked) {
-      setActionTab("emergency");
+      setInspectorTab("emergency");
     }
   }, [emergencyChecked]);
 
-  // Clear login prompt once user signs in as demo user
+  // Clear inline login prompt once user signs in as demo user
   useEffect(() => {
     if (demoRole !== "guest" && needLoginPrompt) {
       setNeedLoginPrompt(false);
@@ -168,10 +181,6 @@ export function ForensicWorkbench({
 
   const activeTabMeta =
     INPUT_TABS.find((t) => t.id === inputType) ?? INPUT_TABS[0];
-
-  const activeIndicator =
-    analysis.indicatorDetails.find((i) => i.id === selectedIndicatorId) ??
-    analysis.indicatorDetails[0];
 
   const activeBankGuide =
     BANK_EMERGENCY_GUIDES.find((b) => b.id === selectedBank) ??
@@ -215,11 +224,6 @@ export function ForensicWorkbench({
     onReportSubmitted();
   }
 
-  function handleMarkSafeClick() {
-    setNeedLoginPrompt(false);
-    setReportState({ status: "marked_safe" });
-  }
-
   function handleClarifySubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!clarificationReply.trim()) return;
@@ -234,28 +238,32 @@ export function ForensicWorkbench({
     setEmergencyRecordedAt(now);
   }
 
-  const riskBadge = (() => {
+  const verdictTone = (() => {
     if (analysis.needsClarification || analysis.riskScore === null) {
       return {
         label: "Perlu Klarifikasi",
-        className: "bg-[#1d4ed8]/10 text-[#1d4ed8] border-[#1d4ed8]/20",
+        dot: "bg-[#1d4ed8]",
+        text: "text-[#1d4ed8]",
       };
     }
     if (analysis.riskLevel === "high") {
       return {
         label: "Indikasi Tinggi",
-        className: "bg-[#d92d20]/10 text-[#d92d20] border-[#d92d20]/20",
+        dot: "bg-[#d92d20]",
+        text: "text-[#d92d20]",
       };
     }
     if (analysis.riskLevel === "medium") {
       return {
         label: "Waspada",
-        className: "bg-[#d97706]/12 text-[#b45309] border-[#d97706]/25",
+        dot: "bg-[#d97706]",
+        text: "text-[#b45309]",
       };
     }
     return {
       label: "Indikasi Rendah",
-      className: "bg-[#15803d]/10 text-[#15803d] border-[#15803d]/20",
+      dot: "bg-[#15803d]",
+      text: "text-[#15803d]",
     };
   })();
 
@@ -264,121 +272,143 @@ export function ForensicWorkbench({
       ? Math.max(3, Math.min(97, analysis.riskScore))
       : null;
 
+  const isDarkInspector = inspectorTab === "agent";
+
   return (
     <section
       id="meja-forensik"
-      aria-label="Ruang Kerja Forensik TrustCheck"
-      className="relative z-10 scroll-mt-[72px] rounded-t-[36px] bg-white pt-8 pb-16 shadow-[0_-22px_50px_-28px_rgba(15,30,46,0.14)] sm:pt-11 sm:pb-20"
+      aria-label="Lembar Forensik TrustCheck"
+      className="relative z-10 scroll-mt-[72px] rounded-t-[40px] bg-white pb-24 pt-10 shadow-[0_-24px_60px_-30px_rgba(15,30,46,0.14)] sm:pt-14"
     >
-      <div className="mx-auto max-w-[1320px] px-5 sm:px-8">
-        {/* Top Disclaimer Strip + Workbench Title */}
-        <div className="flex flex-col justify-between gap-4 pb-6 md:flex-row md:items-end">
-          <div>
-            <p className="font-mono text-[11.5px] uppercase tracking-[0.08em] text-[#526476]">
-              Ruang Kerja Forensik · Tanpa Login
-            </p>
-            <h2 className="mt-1 font-serif text-[32px] leading-[1.06] tracking-[-0.02em] text-[#0f1e2e] sm:text-[40px]">
-              Bedah bukti sebelum uang berpindah.
-            </h2>
+      <div className="mx-auto max-w-[1220px] px-5 sm:px-8">
+        {/* TOP QUIET EDITORIAL CONTROL BAR (Replaces bulky duplicate input form!) */}
+        <div className="flex flex-col justify-between gap-4 border-b border-[#0f1e2e]/10 pb-5 md:flex-row md:items-center">
+          {/* Numbered Editorial Case Switcher (01..04) */}
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+            {DEMO_PRESETS.map((preset, index) => {
+              const active = activePresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => onSelectPreset(preset)}
+                  className={`focus-ink group relative inline-flex min-h-[40px] cursor-pointer items-center gap-2 py-1 text-[13.5px] transition-colors ${
+                    active
+                      ? "font-medium text-[#0f1e2e]"
+                      : "text-[#526476] hover:text-[#0f1e2e]"
+                  }`}
+                >
+                  <span
+                    className={`font-mono text-[11px] tabular ${
+                      active ? "text-[#0f1e2e]" : "text-[#8b9bab]"
+                    }`}
+                  >
+                    0{index + 1}
+                  </span>
+                  <span>{preset.chipLabel}</span>
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 -bottom-[2px] h-[2px] bg-[#0f1e2e] md:-bottom-[21px]"
+                    />
+                  )}
+                </button>
+              );
+            })}
           </div>
 
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#0f1e2e]/10 bg-[#f5f7f9] px-3.5 py-2 text-[12px] text-[#526476]">
-            <Info className="h-3.5 w-3.5 shrink-0 text-[#0f1e2e]" />
-            <span>
-              Uji publik gunakan <strong className="font-medium text-[#0f1e2e]">data sintetis/fiktif</strong> · Indikasi awal, bukan vonis hukum
-            </span>
+          {/* Right Quiet Action: Toggle Full Evidence Composer (4 tabs + screenshot + emergency) */}
+          <div className="flex items-center gap-2.5">
+            {screenshotFile && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#f5f7f9] px-3 py-1.5 font-mono text-[11px] text-[#0f1e2e]">
+                <Lock className="h-3 w-3 text-[#526476]" />
+                <span className="max-w-[120px] truncate">{screenshotFile.name}</span>
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => onComposerOpenChange(!composerOpen)}
+              aria-expanded={composerOpen}
+              className={`focus-ink inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-full border px-4 text-[13px] font-medium transition-all ${
+                composerOpen
+                  ? "border-[#0f1e2e] bg-[#0f1e2e] text-white"
+                  : "border-[#0f1e2e]/14 bg-white text-[#0f1e2e] hover:border-[#0f1e2e]/30 hover:bg-[#f7f9fb]"
+              }`}
+            >
+              {composerOpen ? (
+                <>
+                  <X className="h-3.5 w-3.5" />
+                  <span>Tutup Editor Bukti</span>
+                </>
+              ) : (
+                <>
+                  <PenLine className="h-3.5 w-3.5" />
+                  <span>Ubah Bukti / Screenshot</span>
+                </>
+              )}
+            </button>
           </div>
         </div>
 
-        {/* Multi-Input Evidence Card */}
-        <div className="rounded-[28px] border border-[#0f1e2e]/10 bg-[#f8fafb] p-4 shadow-[0_12px_36px_-22px_rgba(15,30,46,0.12)] sm:p-6">
-          {/* 4 Input Mode Pill Tabs (fits cleanly at 390px without clipping) */}
-          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-            <div
-              role="tablist"
-              aria-label="Mode input bukti"
-              className="grid grid-cols-2 gap-1.5 sm:inline-flex sm:flex-wrap sm:rounded-full sm:border sm:border-[#0f1e2e]/8 sm:bg-white sm:p-1"
-            >
-              {INPUT_TABS.map((tab) => {
-                const active = inputType === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    role="tab"
-                    type="button"
-                    aria-selected={active}
-                    onClick={() => onInputTypeChange(tab.id)}
-                    className={`focus-ink min-h-[44px] cursor-pointer rounded-full px-3.5 text-[13px] font-medium transition-all sm:min-h-[38px] sm:px-4 ${
-                      active
-                        ? "bg-[#0f1e2e] text-white shadow-sm"
-                        : "border border-[#0f1e2e]/8 bg-white text-[#526476] hover:text-[#0f1e2e] sm:border-transparent sm:bg-transparent"
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
+        {/* COLLAPSIBLE EVIDENCE COMPOSER (Clean, spacious, on-demand — zero default clutter!) */}
+        {composerOpen && (
+          <div className="mt-7 rounded-[28px] border border-[#0f1e2e]/10 bg-[#f7f9fb] p-5 sm:p-7">
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+              <div
+                role="tablist"
+                aria-label="Mode input bukti"
+                className="grid grid-cols-2 gap-1.5 sm:inline-flex sm:flex-wrap"
+              >
+                {INPUT_TABS.map((tab) => {
+                  const active = inputType === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      role="tab"
+                      type="button"
+                      aria-selected={active}
+                      onClick={() => onInputTypeChange(tab.id)}
+                      className={`focus-ink min-h-[42px] cursor-pointer rounded-full px-4 text-[13px] font-medium transition-all ${
+                        active
+                          ? "bg-[#0f1e2e] text-white"
+                          : "border border-[#0f1e2e]/10 bg-white text-[#526476] hover:text-[#0f1e2e]"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span className="font-mono text-[11px] text-[#526476]">
+                Data sintetis/fiktif · Privasi HMAC-SHA256
+              </span>
             </div>
 
-            {/* 1-Click Demo Presets */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11.5px] font-medium text-[#526476]">Preset Demo:</span>
-              {DEMO_PRESETS.map((preset) => {
-                const active = activePresetId === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => onSelectPreset(preset)}
-                    className={`focus-ink min-h-[34px] cursor-pointer rounded-full border px-3 text-[12px] transition-colors ${
-                      active
-                        ? "border-[#0f1e2e] bg-[#0f1e2e] text-white"
-                        : "border-[#0f1e2e]/12 bg-white text-[#334658] hover:border-[#0f1e2e]/30 hover:text-[#0f1e2e]"
-                    }`}
-                  >
-                    {preset.chipLabel}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Textarea & Optional Screenshot Drop/Envelope */}
-          <div className="mt-4">
-            <label htmlFor="evidence-textarea" className="sr-only">
-              Isi bukti yang akan diperiksa
-            </label>
             <textarea
               id="evidence-textarea"
               rows={3}
               value={inputText}
               onChange={(e) => onInputTextChange(e.target.value)}
               placeholder={activeTabMeta.placeholder}
-              className="focus-ink w-full resize-y rounded-[20px] border border-[#0f1e2e]/10 bg-white px-4 py-3.5 text-[14.5px] leading-[1.55] text-[#0f1e2e] placeholder:text-[#7c8d9e]"
+              className="focus-ink mt-4 w-full resize-y rounded-[20px] border border-[#0f1e2e]/10 bg-white px-4 py-3.5 text-[14.5px] leading-[1.6] text-[#0f1e2e] placeholder:text-[#7c8d9e]"
             />
 
-            {/* Screenshot Drop Prompt (highlighted when Screenshot tab active and no file yet) */}
+            {/* Screenshot Drop Zone */}
             {inputType === "screenshot" && !screenshotFile && (
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="focus-ink mt-3 flex w-full cursor-pointer items-center justify-center gap-3 rounded-[20px] border border-dashed border-[#0f1e2e]/22 bg-white px-4 py-5 text-left transition-colors hover:border-[#0f1e2e]/45 hover:bg-[#f5f7f9]"
+                className="focus-ink mt-3 flex w-full cursor-pointer items-center justify-center gap-3 rounded-[20px] border border-dashed border-[#0f1e2e]/20 bg-white px-4 py-5 text-left transition-colors hover:border-[#0f1e2e]/40"
               >
-                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#e7eff2] text-[#0f1e2e]">
-                  <ImagePlus className="h-5 w-5" />
-                </span>
-                <span>
-                  <span className="block text-[13.5px] font-medium text-[#0f1e2e]">
-                    Pilih tangkapan layar chat / bukti transfer
-                  </span>
-                  <span className="block text-[12px] text-[#526476]">
-                    Format JPG, PNG, atau WEBP · Maksimal 3 MB · Tidak dipublikasikan tanpa izinmu
-                  </span>
+                <ImagePlus className="h-5 w-5 text-[#0f1e2e]" />
+                <span className="text-[13.5px] text-[#0f1e2e]">
+                  Pilih screenshot chat / transfer{" "}
+                  <span className="text-[#526476]">(JPG, PNG, WEBP · maks 3 MB)</span>
                 </span>
               </button>
             )}
 
-            {/* Screenshot Validation Error */}
             {screenshotError && (
               <p className="mt-2.5 flex items-center gap-1.5 text-[12.5px] font-medium text-[#d92d20]">
                 <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -386,11 +416,11 @@ export function ForensicWorkbench({
               </p>
             )}
 
-            {/* Blurred Screenshot Evidence Envelope */}
+            {/* Blurred Screenshot Envelope */}
             {screenshotFile && screenshotUrl && (
               <div className="mt-3 flex flex-col gap-3 rounded-[20px] border border-[#0f1e2e]/10 bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-3.5">
-                  <div className="relative h-16 w-20 shrink-0 overflow-hidden rounded-[12px] border border-[#0f1e2e]/10 bg-[#f5f7f9]">
+                  <div className="relative h-14 w-18 shrink-0 overflow-hidden rounded-[12px] border border-[#0f1e2e]/10 bg-[#f5f7f9]">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={screenshotUrl}
@@ -401,37 +431,35 @@ export function ForensicWorkbench({
                     />
                     {!revealEnvelope && (
                       <div className="absolute inset-0 flex items-center justify-center bg-[#0f1e2e]/25 text-white">
-                        <Lock className="h-4 w-4" />
+                        <Lock className="h-3.5 w-3.5" />
                       </div>
                     )}
                   </div>
-
                   <div className="min-w-0">
                     <p className="truncate text-[13.5px] font-medium text-[#0f1e2e]">
                       {screenshotFile.name}
                     </p>
-                    <p className="font-mono text-[11.5px] text-[#526476] tabular">
-                      {(screenshotFile.size / 1024).toFixed(0)} KB · Amplop Privat (
-                      {revealEnvelope ? "Terbuka" : "Diburkan"})
+                    <p className="font-mono text-[11px] text-[#526476] tabular">
+                      {(screenshotFile.size / 1024).toFixed(0)} KB ·{" "}
+                      {revealEnvelope ? "Amplop terbuka" : "Amplop diburkan"}
                     </p>
                   </div>
                 </div>
-
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setRevealEnvelope((v) => !v)}
-                    className="focus-ink inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-full border border-[#0f1e2e]/12 bg-[#f5f7f9] px-3.5 text-[12.5px] font-medium text-[#0f1e2e] hover:bg-[#e7eff2]"
+                    className="focus-ink inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-full border border-[#0f1e2e]/12 px-3.5 text-[12px] font-medium text-[#0f1e2e] hover:bg-[#f5f7f9]"
                   >
                     {revealEnvelope ? (
                       <>
                         <EyeOff className="h-3.5 w-3.5" />
-                        <span>Tutup Amplop</span>
+                        <span>Tutup</span>
                       </>
                     ) : (
                       <>
                         <Eye className="h-3.5 w-3.5" />
-                        <span>Lihat Amplop</span>
+                        <span>Lihat</span>
                       </>
                     )}
                   </button>
@@ -442,171 +470,142 @@ export function ForensicWorkbench({
                       onRemoveScreenshot();
                     }}
                     aria-label="Hapus gambar screenshot"
-                    className="focus-ink inline-flex min-h-[40px] cursor-pointer items-center gap-1 rounded-full border border-[#d92d20]/20 bg-[#d92d20]/6 px-3 text-[12.5px] font-medium text-[#d92d20] hover:bg-[#d92d20]/12"
+                    className="focus-ink inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-full border border-[#d92d20]/20 px-3 text-[12px] font-medium text-[#d92d20] hover:bg-[#d92d20]/8"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Hapus</span>
+                    <span>Hapus</span>
                   </button>
                 </div>
               </div>
             )}
-          </div>
 
-          {/* Bottom Controls Row: Emergency Checkbox + Upload + Primary Submit */}
-          <div className="mt-4 flex flex-col justify-between gap-3.5 pt-1 md:flex-row md:items-center">
-            <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2.5 text-[13px] text-[#334658] select-none">
-              <input
-                type="checkbox"
-                checked={emergencyChecked}
-                onChange={(e) => onEmergencyCheckedChange(e.target.checked)}
-                className="h-4 w-4 rounded border-[#0f1e2e]/25 accent-[#d92d20]"
-              />
-              <span>
-                Sudah terlanjur klik tautan / kirim transfer{" "}
-                <strong className="font-medium text-[#d92d20]">
-                  (Aktifkan Mode Darurat 5 Menit)
-                </strong>
-              </span>
-            </label>
+            <div className="mt-4 flex flex-col justify-between gap-3 pt-1 md:flex-row md:items-center">
+              <label className="inline-flex min-h-[42px] cursor-pointer items-center gap-2.5 text-[13px] text-[#334658] select-none">
+                <input
+                  type="checkbox"
+                  checked={emergencyChecked}
+                  onChange={(e) => onEmergencyCheckedChange(e.target.checked)}
+                  className="h-4 w-4 accent-[#d92d20]"
+                />
+                <span>
+                  Sudah terlanjur klik / transfer{" "}
+                  <span className="font-medium text-[#d92d20]">(Buka Darurat 5 Mnt)</span>
+                </span>
+              </label>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) onUploadScreenshot(file);
-                  e.target.value = "";
-                }}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="focus-ink inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border border-[#0f1e2e]/14 bg-white px-4 text-[13.5px] font-medium text-[#0f1e2e] transition-colors hover:bg-[#f5f7f9]"
-              >
-                <ImagePlus className="h-4 w-4 text-[#526476]" />
-                <span>+ Lampiran Gambar</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onRunCheck}
-                disabled={isStreaming}
-                className="focus-ink inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full bg-[#0f1e2e] px-6 text-[13.5px] font-medium text-white shadow-[0_10px_24px_-10px_rgba(15,30,46,0.5)] transition-all hover:bg-[#1a2e44] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-70"
-              >
-                {isStreaming ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Agen Membedah...</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-4 w-4" />
-                    <span>Bedah Bukti Sekarang</span>
-                  </>
-                )}
-              </button>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) onUploadScreenshot(file);
+                    e.target.value = "";
+                  }}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="focus-ink inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border border-[#0f1e2e]/14 bg-white px-4 text-[13px] font-medium text-[#0f1e2e] hover:bg-[#f0f4f7]"
+                >
+                  <ImagePlus className="h-4 w-4 text-[#526476]" />
+                  <span>Lampiran Gambar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRunCheck();
+                    onComposerOpenChange(false);
+                  }}
+                  disabled={isStreaming}
+                  className="focus-ink inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full bg-[#0f1e2e] px-6 text-[13.5px] font-medium text-white hover:bg-[#1a2e44] disabled:opacity-65"
+                >
+                  {isStreaming ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Membedah...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Bedah Sekarang</span>
+                      <ArrowUpRight className="h-4 w-4" />
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
-        {/* 2-Column Forensic Results Layout (7 cols Evidence Sheet + 5 cols Agent Trace & HITL) */}
-        <div className="mt-8 grid grid-cols-1 items-start gap-7 lg:grid-cols-12">
-          {/* LEFT 7 COLS: LEMBAR BEDAH BUKTI */}
-          <div className="rounded-[28px] border border-[#0f1e2e]/10 bg-white p-5 shadow-[0_16px_42px_-26px_rgba(15,30,46,0.12)] sm:p-7 lg:sticky lg:top-[92px] lg:col-span-7">
-            {/* Score + Calibrated 6px Risk Spectrum Header */}
-            <div className="flex flex-col justify-between gap-4 border-b border-[#0f1e2e]/8 pb-6 sm:flex-row sm:items-start">
-              <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center gap-2">
+        {/* MAIN EDITORIAL FORENSIC SPREAD — Wide Breathing Room, ZERO Nested Box Soup! */}
+        <div className="mt-10 grid grid-cols-1 items-start gap-12 lg:grid-cols-12 lg:gap-14">
+          {/* LEFT 7 COLS: OPEN EDITORIAL DOSSIER (Feather Atlas × Orrell Watch Repair Rhythm) */}
+          <div className="lg:col-span-7">
+            {/* 01 · Verdict Header */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
+              <span className={`inline-flex items-center gap-1.5 font-medium ${verdictTone.text}`}>
+                <span className={`h-2 w-2 rounded-full ${verdictTone.dot}`} />
+                {verdictTone.label}
+              </span>
+              <span className="text-[#0f1e2e]/20">/</span>
+              <span className="font-medium text-[#0f1e2e]">
+                {CATEGORY_LABELS[analysis.category]}
+              </span>
+              {analysis.riskFloorApplied && (
+                <>
+                  <span className="text-[#0f1e2e]/20">/</span>
                   <span
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium ${riskBadge.className}`}
+                    title={analysis.riskFloorReason}
+                    className="font-mono text-[11px] text-[#d92d20]"
                   >
-                    <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                    {riskBadge.label}
+                    Risk Floor ≥75
                   </span>
-
-                  <span className="inline-flex items-center rounded-full bg-[#f5f7f9] px-3 py-1 text-[12px] font-medium text-[#0f1e2e]">
-                    {CATEGORY_LABELS[analysis.category]}
+                </>
+              )}
+              {analysis.analysisMode === "fallback_deterministic" && (
+                <>
+                  <span className="text-[#0f1e2e]/20">/</span>
+                  <span className="font-mono text-[11px] text-[#b45309]">
+                    Fallback Deterministik
                   </span>
+                </>
+              )}
+            </div>
 
-                  {analysis.riskFloorApplied && (
-                    <span
-                      title={analysis.riskFloorReason}
-                      className="inline-flex items-center gap-1 rounded-full border border-[#d92d20]/20 bg-[#d92d20]/6 px-2.5 py-1 font-mono text-[11px] text-[#d92d20]"
-                    >
-                      Risk Floor ≥75
-                    </span>
-                  )}
-
-                  {analysis.analysisMode === "fallback_deterministic" && (
-                    <span className="inline-flex items-center rounded-full border border-[#d97706]/25 bg-[#d97706]/10 px-2.5 py-1 font-mono text-[11px] text-[#b45309]">
-                      Fallback Deterministik
-                    </span>
-                  )}
-                </div>
-
-                {/* Masked Identifier + Community Matches */}
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12.5px] text-[#526476]">
-                  <span className="inline-flex items-center gap-1.5">
-                    Target tersamar:
-                    <code className="rounded-md bg-[#f5f7f9] px-2 py-0.5 font-mono text-[12px] text-[#0f1e2e]">
-                      {analysis.maskedIdentifier}
-                    </code>
-                  </span>
-
-                  <span className="text-[#0f1e2e]/20">·</span>
-
-                  <Link
-                    href="/reports"
-                    className="font-medium text-[#0f1e2e] underline decoration-[#0f1e2e]/25 underline-offset-4 transition-colors hover:decoration-[#0f1e2e]"
-                  >
-                    {analysis.similarCount} laporan serupa
-                    {analysis.duplicateCandidate
-                      ? ` (${analysis.duplicateCandidate})`
-                      : ""}
-                  </Link>
-                </div>
-              </div>
-
-              {/* Tabular Risk Score (NO generic donut ring!) */}
-              <div className="flex items-baseline gap-1 sm:text-right">
+            {/* Sculpted Editorial Score + 1-Line Verdict */}
+            <div className="mt-5 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+              <div className="flex items-baseline gap-2">
                 {analysis.riskScore !== null ? (
                   <>
-                    <span className="font-serif text-[56px] leading-none tracking-[-0.03em] text-[#0f1e2e] tabular">
+                    <span className="font-sans text-[clamp(56px,6.2vw,76px)] font-light leading-[0.88] tracking-[-0.05em] text-[#0f1e2e] tabular">
                       {analysis.riskScore}
                     </span>
-                    <span className="font-mono text-[14px] text-[#526476]">/100</span>
+                    <span className="font-mono text-[14px] text-[#7c8d9e]">/100</span>
                   </>
                 ) : (
-                  <div className="rounded-2xl border border-[#1d4ed8]/20 bg-[#1d4ed8]/6 px-3.5 py-2 text-right">
-                    <span className="block font-mono text-[11px] uppercase tracking-[0.06em] text-[#1d4ed8]">
-                      Skor Ditahan
-                    </span>
-                    <span className="font-serif text-[26px] leading-none text-[#0f1e2e]">
-                      Menunggu Info
-                    </span>
-                  </div>
+                  <span className="font-sans text-[clamp(34px,4vw,46px)] font-medium leading-[1.02] tracking-[-0.035em] text-[#0f1e2e]">
+                    Skor ditahan.
+                  </span>
                 )}
               </div>
+
+              <p className="max-w-[360px] text-[15px] leading-[1.58] text-[#334658] sm:text-right">
+                {analysis.publicSummary}
+              </p>
             </div>
 
-            {/* Calibrated 6px Multi-Segment Risk Spectrum Track */}
-            <div className="mt-5">
-              <div className="flex items-center justify-between text-[11px] font-mono text-[#526476]">
-                <span>0 · Rendah</span>
-                <span>40 · Waspada</span>
-                <span>75+ · Risiko Tinggi</span>
-              </div>
-              <div className="relative mt-2 h-[7px] w-full rounded-full bg-[#eef2f5]">
+            {/* Razor-Thin Calibrated 4px Spectrum Line */}
+            <div className="mt-7">
+              <div className="relative h-[5px] w-full rounded-full bg-[#edf1f4]">
                 <div
                   className="h-full rounded-full"
                   style={{
                     width: spectrumPercent !== null ? `${spectrumPercent}%` : "0%",
                     background:
                       "linear-gradient(90deg, #15803d 0%, #d97706 52%, #d92d20 100%)",
-                    transition: "width 600ms cubic-bezier(0.16, 1, 0.3, 1)",
+                    transition: "width 650ms cubic-bezier(0.16, 1, 0.3, 1)",
                   }}
                 />
                 {spectrumPercent !== null && (
@@ -614,59 +613,81 @@ export function ForensicWorkbench({
                     aria-hidden="true"
                     style={{
                       left: `${spectrumPercent}%`,
-                      transition: "left 600ms cubic-bezier(0.16, 1, 0.3, 1)",
+                      transition: "left 650ms cubic-bezier(0.16, 1, 0.3, 1)",
                     }}
-                    className="absolute top-1/2 h-[15px] w-[15px] -translate-x-1/2 -translate-y-1/2 rounded-full border-[2.5px] border-white bg-[#0f1e2e] shadow-[0_2px_8px_rgba(15,30,46,0.35)]"
+                    className="absolute top-1/2 h-[14px] w-[14px] -translate-x-1/2 -translate-y-1/2 rounded-full border-[2.5px] border-white bg-[#0f1e2e] shadow-[0_2px_8px_rgba(15,30,46,0.35)]"
                   />
                 )}
               </div>
-              <p className="mt-3 text-[13.5px] leading-[1.6] text-[#334658]">
-                {analysis.publicSummary}
-              </p>
-              <p className="mt-1.5 font-mono text-[11px] text-[#526476]">
-                Indikasi Risiko Awal — Bukan Bukti atau Vonis Hukum.
-              </p>
+              <div className="mt-2 flex items-center justify-between font-mono text-[10.5px] tracking-[0.02em] text-[#7c8d9e]">
+                <span>0 · RENDAH</span>
+                <span>40 · WASPADA</span>
+                <span>75+ · TINGGI</span>
+              </div>
             </div>
 
-            {/* ADAPTIVE CLARIFICATION PANEL (When needsClarification = true) */}
-            {analysis.needsClarification && (
-              <div className="mt-6 rounded-[22px] border border-[#1d4ed8]/22 bg-[#1d4ed8]/[0.04] p-5">
-                <div className="flex items-start gap-3">
-                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#1d4ed8]/12 text-[#1d4ed8]">
-                    <MessageSquareWarning className="h-4 w-4" />
-                  </span>
-                  <div>
-                    <h3 className="text-[15px] font-semibold text-[#0f1e2e]">
-                      Klarifikasi Adaptif AI — Bukti Belum Cukup
-                    </h3>
-                    <p className="mt-1 text-[13px] leading-[1.55] text-[#526476]">
-                      Agen menolak mengarang skor (<code className="font-mono text-[#1d4ed8]">risk_score: null</code>).
-                      Jawab singkat pertanyaan berikut untuk melanjutkan sesi melalui{" "}
-                      <code className="font-mono text-[#0f1e2e]">parent_check_id</code>:
-                    </p>
-                  </div>
-                </div>
+            {/* Feather-Atlas Style Key Traits (Clean Hairline Rows — ZERO Boxes!) */}
+            <dl className="mt-9 divide-y divide-[#0f1e2e]/8 border-y border-[#0f1e2e]/10 text-[13.5px]">
+              <div className="flex flex-col justify-between gap-1 py-3.5 sm:flex-row sm:items-center">
+                <dt className="text-[#526476]">Target tersamar</dt>
+                <dd className="font-mono text-[12.5px] text-[#0f1e2e]">
+                  {analysis.maskedIdentifier}
+                </dd>
+              </div>
+              <div className="flex flex-col justify-between gap-1 py-3.5 sm:flex-row sm:items-center">
+                <dt className="text-[#526476]">Kecocokan arsip publik</dt>
+                <dd>
+                  <Link
+                    href="/reports"
+                    className="inline-flex items-center gap-1 font-medium text-[#0f1e2e] transition-opacity hover:opacity-70"
+                  >
+                    <span>
+                      {analysis.similarCount} laporan serupa
+                      {analysis.duplicateCandidate
+                        ? ` · ${analysis.duplicateCandidate}`
+                        : ""}
+                    </span>
+                    <ArrowUpRight className="h-3.5 w-3.5 text-[#526476]" />
+                  </Link>
+                </dd>
+              </div>
+              <div className="flex flex-col justify-between gap-1 py-3.5 sm:flex-row sm:items-center">
+                <dt className="text-[#526476]">Batasan penilaian</dt>
+                <dd className="text-[#526476]">
+                  Indikasi risiko awal — bukan bukti atau vonis hukum
+                </dd>
+              </div>
+            </dl>
 
-                <ol className="mt-3.5 space-y-2 pl-11 text-[13.5px] text-[#0f1e2e] list-decimal">
+            {/* ADAPTIVE CLARIFICATION BLOCK (Only shown when evidence is insufficient) */}
+            {analysis.needsClarification && (
+              <div className="mt-9 border-l-2 border-[#1d4ed8] pl-5 sm:pl-6">
+                <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#1d4ed8]">
+                  Klarifikasi Adaptif AI · risk_score: null
+                </p>
+                <h3 className="mt-1.5 text-[22px] font-medium leading-[1.2] tracking-[-0.025em] text-[#0f1e2e]">
+                  Agen butuh sedikit konteks sebelum menilai.
+                </h3>
+                <ol className="mt-3.5 list-decimal space-y-2 pl-5 text-[14px] leading-[1.55] text-[#334658]">
                   {analysis.clarificationQuestions.map((q, idx) => (
-                    <li key={idx} className="leading-[1.5]">
-                      {q}
-                    </li>
+                    <li key={idx}>{q}</li>
                   ))}
                 </ol>
-
-                <form onSubmit={handleClarifySubmit} className="mt-4 flex flex-col gap-2.5 sm:flex-row">
+                <form
+                  onSubmit={handleClarifySubmit}
+                  className="mt-5 flex flex-col gap-2.5 sm:flex-row"
+                >
                   <input
                     type="text"
                     value={clarificationReply}
                     onChange={(e) => setClarificationReply(e.target.value)}
-                    placeholder="Contoh: Dia mengaku kurir paket lalu kirim file .apk dan mendesak 1 jam..."
-                    className="focus-ink min-h-[44px] flex-1 rounded-full border border-[#1d4ed8]/25 bg-white px-4 text-[13.5px] text-[#0f1e2e] placeholder:text-[#7a8b9c]"
+                    placeholder="Contoh: Dia mengaku kurir paket lalu kirim file .apk..."
+                    className="focus-ink min-h-[44px] flex-1 rounded-full border border-[#0f1e2e]/16 bg-[#f8fafb] px-4 text-[13.5px] text-[#0f1e2e] placeholder:text-[#7c8d9e]"
                   />
                   <button
                     type="submit"
                     disabled={!clarificationReply.trim() || isStreaming}
-                    className="focus-ink inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full bg-[#1d4ed8] px-5 text-[13.5px] font-medium text-white transition-colors hover:bg-[#1e40af] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="focus-ink inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full bg-[#1d4ed8] px-5 text-[13.5px] font-medium text-white hover:bg-[#1e40af] disabled:opacity-45"
                   >
                     <Send className="h-3.5 w-3.5" />
                     <span>Lanjutkan Analisis</span>
@@ -675,41 +696,28 @@ export function ForensicWorkbench({
               </div>
             )}
 
-            {/* ANATOMI PESAN (Interactive Highlighted Evidence Anatomy) */}
-            <div className="mt-6">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-[#526476]">
+            {/* 02 · EDITORIAL MANUSCRIPT ANATOMY (Human Highlighter Look, NO Cramped Gray Box!) */}
+            <div className="mt-10">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="font-mono text-[11px] uppercase tracking-[0.12em] text-[#526476]">
                   Anatomi Bukti Pesan
                 </h3>
-                <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-[#526476]">
-                  <span className="inline-flex items-center gap-1">
-                    <span className="h-2 w-2 rounded-full bg-[#d92d20]" />
-                    URL Di-defang
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="h-2 w-2 rounded-full bg-[#d97706]" />
-                    Tekanan / Desakan
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="h-2 w-2 rounded-full bg-[#526476]" />
-                    Prompt Injection Diisolasi
-                  </span>
-                </div>
+                <span className="text-[11.5px] text-[#7c8d9e]">
+                  Klik sorotan untuk membaca catatan forensik
+                </span>
               </div>
 
-              <div className="mt-2.5 rounded-[20px] border border-[#0f1e2e]/8 bg-[#f8fafb] p-4 text-[14px] leading-[1.75] text-[#0f1e2e]">
+              <blockquote className="mt-4 border-l-2 border-[#0f1e2e]/15 pl-5 text-[15.5px] leading-[1.85] text-[#0f1e2e] sm:pl-6 sm:text-[16px]">
                 {analysis.annotatedSegments.map((seg, idx) => {
                   if (seg.type === "defanged_url") {
                     return (
                       <button
                         key={idx}
                         type="button"
-                        onClick={() => setSelectedSegmentNote(seg.note ?? null)}
-                        title={seg.note}
-                        className="mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#d92d20]/25 bg-[#d92d20]/10 px-2 py-0.5 font-mono text-[12.5px] text-[#b42318] transition-colors hover:bg-[#d92d20]/18"
+                        onClick={() => setActiveSegmentNote(seg.note ?? null)}
+                        className="mx-0.5 inline cursor-pointer rounded bg-[#d92d20]/10 px-1.5 py-0.5 font-mono text-[13.5px] text-[#b42318] underline decoration-[#d92d20]/40 underline-offset-4 transition-colors hover:bg-[#d92d20]/18"
                       >
-                        <FileWarning className="h-3.5 w-3.5 shrink-0" />
-                        <span>{seg.text}</span>
+                        {seg.text}
                       </button>
                     );
                   }
@@ -718,9 +726,8 @@ export function ForensicWorkbench({
                       <button
                         key={idx}
                         type="button"
-                        onClick={() => setSelectedSegmentNote(seg.note ?? null)}
-                        title={seg.note}
-                        className="mx-0.5 inline cursor-pointer rounded-md bg-[#d97706]/16 px-1.5 py-0.5 text-left text-[#7c2d12] underline decoration-[#d97706]/50 decoration-dotted underline-offset-4 transition-colors hover:bg-[#d97706]/26"
+                        onClick={() => setActiveSegmentNote(seg.note ?? null)}
+                        className="mx-0.5 inline cursor-pointer rounded bg-[#fef0c7] px-1.5 py-0.5 text-left text-[#7c2d12] transition-colors hover:bg-[#fde68a]"
                       >
                         {seg.text}
                       </button>
@@ -731,31 +738,27 @@ export function ForensicWorkbench({
                       <button
                         key={idx}
                         type="button"
-                        onClick={() => setSelectedSegmentNote(seg.note ?? null)}
-                        title={seg.note}
-                        className="mx-0.5 inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#0f1e2e]/14 bg-[#0f1e2e]/6 px-2 py-0.5 text-[12.5px] text-[#526476]"
+                        onClick={() => setActiveSegmentNote(seg.note ?? null)}
+                        className="mx-0.5 inline-flex cursor-pointer items-center gap-1.5 rounded bg-[#f1f5f8] px-2 py-0.5 text-[13.5px] text-[#64748b]"
                       >
                         <span className="line-through">{seg.text}</span>
-                        <span className="rounded bg-[#0f1e2e] px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-wider text-white no-underline">
-                          DIISOLASI
+                        <span className="font-mono text-[10px] font-medium uppercase tracking-wider text-[#0f1e2e] no-underline">
+                          [DIISOLASI]
                         </span>
                       </button>
                     );
                   }
                   return <span key={idx}>{seg.text}</span>;
                 })}
-              </div>
+              </blockquote>
 
-              {selectedSegmentNote && (
-                <div className="mt-2.5 flex items-center justify-between gap-2 rounded-[14px] border border-[#0f1e2e]/10 bg-[#f5f7f9] px-3.5 py-2 text-[12.5px] text-[#0f1e2e]">
-                  <span>
-                    <strong className="font-medium">Catatan Segmen:</strong>{" "}
-                    {selectedSegmentNote}
-                  </span>
+              {activeSegmentNote && (
+                <div className="mt-3.5 flex items-center justify-between gap-3 rounded-full bg-[#f5f7f9] px-4 py-2 text-[12.5px] text-[#0f1e2e]">
+                  <span>{activeSegmentNote}</span>
                   <button
                     type="button"
-                    onClick={() => setSelectedSegmentNote(null)}
-                    className="cursor-pointer text-[11.5px] text-[#526476] hover:text-[#0f1e2e]"
+                    onClick={() => setActiveSegmentNote(null)}
+                    className="cursor-pointer font-mono text-[11px] text-[#526476] hover:text-[#0f1e2e]"
                   >
                     Tutup
                   </button>
@@ -763,14 +766,14 @@ export function ForensicWorkbench({
               )}
             </div>
 
-            {/* CLICKABLE INDICATOR PILLS + EXPLANATION */}
-            <div className="mt-6">
-              <h3 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-[#526476]">
-                Indikator Bukti Terdeteksi ({analysis.indicatorDetails.length})
+            {/* 03 · CLEAN HAIRLINE ACCORDION OF DETECTED SIGNALS (Replaces pill wall + separate box) */}
+            <div className="mt-10">
+              <h3 className="font-mono text-[11px] uppercase tracking-[0.12em] text-[#526476]">
+                Temuan Indikator ({analysis.indicatorDetails.length})
               </h3>
-              <div className="mt-2.5 flex flex-wrap gap-2">
+              <div className="mt-3 divide-y divide-[#0f1e2e]/8 border-t border-[#0f1e2e]/10">
                 {analysis.indicatorDetails.map((ind) => {
-                  const selected = activeIndicator?.id === ind.id;
+                  const open = expandedFindingId === ind.id;
                   const dotColor =
                     ind.severity === "critical"
                       ? "bg-[#d92d20]"
@@ -778,240 +781,439 @@ export function ForensicWorkbench({
                         ? "bg-[#d97706]"
                         : "bg-[#1d4ed8]";
                   return (
-                    <button
-                      key={ind.id}
-                      type="button"
-                      onClick={() => setSelectedIndicatorId(ind.id)}
-                      className={`focus-ink inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-full border px-3.5 text-[12.5px] font-medium transition-all ${
-                        selected
-                          ? "border-[#0f1e2e] bg-[#0f1e2e] text-white"
-                          : "border-[#0f1e2e]/12 bg-white text-[#334658] hover:border-[#0f1e2e]/30 hover:bg-[#f5f7f9]"
-                      }`}
-                    >
-                      <span
-                        className={`h-2 w-2 rounded-full ${
-                          selected ? "bg-white" : dotColor
-                        }`}
-                      />
-                      <span>{ind.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {activeIndicator && (
-                <div className="mt-3 rounded-[18px] border border-[#0f1e2e]/8 bg-[#f5f7f9] p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[13.5px] font-semibold text-[#0f1e2e]">
-                      {activeIndicator.label}
-                    </span>
-                    <span className="font-mono text-[11px] uppercase text-[#526476]">
-                      {activeIndicator.severity === "critical"
-                        ? "Kritis"
-                        : activeIndicator.severity === "warning"
-                          ? "Waspada"
-                          : "Konteks"}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-[13.5px] leading-[1.58] text-[#334658]">
-                    {activeIndicator.detail}
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* RIGHT 5 COLS: RENCANA AGEN + LIVE TRACE & GERBANG KEPUTUSAN MANUSIA (HITL) */}
-          <div className="space-y-6 lg:col-span-5">
-            {/* DARK INK AGENT PLAN & LIVE SSE TRACE CARD */}
-            <div className="rounded-[26px] bg-[#0f1e2e] p-5 text-white shadow-[0_22px_48px_-20px_rgba(15,30,46,0.42)] sm:p-6">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      isStreaming
-                        ? "animate-pulse bg-[#38bdf8]"
-                        : analysis.needsClarification
-                          ? "bg-[#60a5fa]"
-                          : "bg-[#4ade80]"
-                    }`}
-                  />
-                  <h3 className="text-[14px] font-medium tracking-[-0.01em] text-white">
-                    Rencana &amp; Jejak AI Agent
-                  </h3>
-                </div>
-                <span className="rounded-full border border-white/15 bg-white/8 px-2.5 py-0.5 font-mono text-[11px] text-white/80">
-                  {analysis.analysisMode === "fallback_deterministic"
-                    ? "fallback_deterministic"
-                    : "SSE · gemini-2.5-flash"}
-                </span>
-              </div>
-
-              {/* Dynamic Agent Plan (agent_plan) */}
-              <div className="mt-4 rounded-[18px] border border-white/10 bg-white/[0.04] p-3.5">
-                <p className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-white/55">
-                  Rencana Adaptif (agent_plan)
-                </p>
-                <ol className="mt-2 space-y-1.5 text-[12.5px] text-white/85">
-                  {analysis.agentPlan.map((step, i) => (
-                    <li key={step.id} className="flex items-start gap-2">
-                      <span className="mt-0.5 font-mono text-[11px] text-white/45 tabular">
-                        0{i + 1}
-                      </span>
-                      <span>
-                        <span className="font-medium text-white">{step.label}</span>
-                        <span className="block text-[11.5px] text-white/55">
-                          {step.reason}
+                    <div key={ind.id}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedFindingId(open ? null : ind.id)
+                        }
+                        aria-expanded={open}
+                        className="focus-ink flex min-h-[48px] w-full cursor-pointer items-center justify-between gap-4 py-3 text-left transition-colors hover:text-[#0f1e2e]"
+                      >
+                        <span className="flex items-center gap-3">
+                          <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`} />
+                          <span className="text-[14.5px] font-medium text-[#0f1e2e]">
+                            {ind.label}
+                          </span>
                         </span>
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-
-              {/* Live Streaming Tool Trace */}
-              <div className="mt-4 space-y-2.5">
-                <p className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-white/55">
-                  Eksekusi Tool Calling
-                </p>
-                {displayedTraces.map((trace, idx) => {
-                  const isSkipped = trace.status === "skipped";
-                  const isWaiting = trace.status === "waiting_human";
-                  return (
-                    <div
-                      key={`${trace.tool}-${idx}`}
-                      className={`rounded-[16px] border px-3.5 py-2.5 ${
-                        isSkipped
-                          ? "border-white/8 bg-white/[0.02] opacity-65"
-                          : isWaiting
-                            ? "border-[#60a5fa]/35 bg-[#1d4ed8]/20"
-                            : "border-white/10 bg-white/[0.06]"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-2 font-mono text-[12px] font-medium text-white">
-                          {isSkipped ? (
-                            <span className="text-white/45">—</span>
-                          ) : isWaiting ? (
-                            <span className="h-2 w-2 rounded-full bg-[#60a5fa]" />
-                          ) : (
-                            <Check className="h-3.5 w-3.5 text-[#4ade80]" />
-                          )}
-                          <span>{trace.tool}()</span>
+                        <span className="flex items-center gap-2.5">
+                          <span className="hidden font-mono text-[10.5px] uppercase tracking-[0.06em] text-[#7c8d9e] sm:inline">
+                            {ind.severity === "critical"
+                              ? "Kritis"
+                              : ind.severity === "warning"
+                                ? "Waspada"
+                                : "Konteks"}
+                          </span>
+                          <ChevronDown
+                            className={`h-4 w-4 text-[#526476] transition-transform duration-200 ${
+                              open ? "rotate-180" : ""
+                            }`}
+                          />
                         </span>
-                        <span className="font-mono text-[11px] text-white/55 tabular">
-                          {isSkipped
-                            ? "dilewati"
-                            : isWaiting
-                              ? "tunggu user"
-                              : `${trace.durationMs ?? 0}ms`}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-[12px] leading-[1.45] text-white/75">
-                        {trace.summary}
-                      </p>
+                      </button>
+                      {open && (
+                        <p className="pb-4 pl-5 text-[13.5px] leading-[1.65] text-[#526476]">
+                          {ind.detail}
+                        </p>
+                      )}
                     </div>
                   );
                 })}
-
-                {isStreaming && (
-                  <div className="flex items-center gap-2 rounded-[14px] border border-white/10 bg-white/[0.04] px-3.5 py-2.5 font-mono text-[12px] text-[#7dd3fc]">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Menjalankan langkah berikutnya...</span>
-                  </div>
-                )}
               </div>
             </div>
+          </div>
 
-            {/* HUMAN-IN-THE-LOOP (HITL) DECISION & RESCUE CARD */}
-            <div className="rounded-[26px] border border-[#0f1e2e]/10 bg-[#f8fafb] p-5 sm:p-6">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-[#526476]">
-                    Human-in-the-Loop
-                  </p>
-                  <h3 className="mt-0.5 text-[16px] font-semibold text-[#0f1e2e]">
-                    Aksi &amp; Keputusan Akhir di Kamu
-                  </h3>
-                </div>
-                <ShieldCheck className="h-5 w-5 text-[#0f1e2e]" />
-              </div>
-
-              {/* Switcher: Skrip Balas vs Darurat 5 Mnt */}
-              <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-full border border-[#0f1e2e]/10 bg-white p-1">
+          {/* RIGHT 5 COLS: ONE SERENE, FOCUSED INSPECTOR PANEL (3 Clean Modes — Zero Vertical Overload!) */}
+          <aside className="lg:sticky lg:top-[96px] lg:col-span-5">
+            <div
+              className={`rounded-[30px] border p-6 transition-colors duration-150 sm:p-7 ${
+                isDarkInspector
+                  ? "border-white/10 bg-[#0f1e2e] text-white shadow-[0_28px_60px_-24px_rgba(15,30,46,0.45)]"
+                  : "border-[#0f1e2e]/10 bg-[#f8fafb] text-[#0f1e2e] shadow-[0_20px_50px_-28px_rgba(15,30,46,0.14)]"
+              }`}
+            >
+              {/* 3-Mode Studio Switcher */}
+              <div
+                role="tablist"
+                aria-label="Panel tindakan & jejak agen"
+                className={`grid grid-cols-3 gap-1 rounded-full p-1 ${
+                  isDarkInspector
+                    ? "bg-white/8"
+                    : "border border-[#0f1e2e]/8 bg-white"
+                }`}
+              >
                 <button
+                  role="tab"
                   type="button"
-                  onClick={() => setActionTab("script")}
-                  className={`focus-ink min-h-[40px] cursor-pointer rounded-full text-[13px] font-medium transition-colors ${
-                    actionTab === "script"
-                      ? "bg-[#0f1e2e] text-white"
+                  aria-selected={inspectorTab === "decision"}
+                  onClick={() => setInspectorTab("decision")}
+                  className={`focus-ink min-h-[40px] cursor-pointer rounded-full text-[12.5px] font-medium transition-all ${
+                    inspectorTab === "decision"
+                      ? "bg-[#0f1e2e] text-white shadow-sm"
+                      : isDarkInspector
+                        ? "text-white/70 hover:text-white"
+                        : "text-[#526476] hover:text-[#0f1e2e]"
+                  }`}
+                >
+                  Keputusan
+                </button>
+
+                <button
+                  role="tab"
+                  type="button"
+                  aria-selected={inspectorTab === "agent"}
+                  onClick={() => setInspectorTab("agent")}
+                  className={`focus-ink inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-full text-[12.5px] font-medium transition-all ${
+                    inspectorTab === "agent"
+                      ? "bg-white text-[#0f1e2e] shadow-sm"
                       : "text-[#526476] hover:text-[#0f1e2e]"
                   }`}
                 >
-                  Skrip Balas
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      isStreaming ? "animate-pulse bg-[#38bdf8]" : "bg-[#15803d]"
+                    }`}
+                  />
+                  <span>Jejak Agen</span>
                 </button>
+
                 <button
+                  role="tab"
                   type="button"
-                  onClick={() => setActionTab("emergency")}
-                  className={`focus-ink inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-full text-[13px] font-medium transition-colors ${
-                    actionTab === "emergency"
-                      ? "bg-[#d92d20] text-white"
-                      : "text-[#d92d20] hover:bg-[#d92d20]/8"
+                  aria-selected={inspectorTab === "emergency"}
+                  onClick={() => setInspectorTab("emergency")}
+                  className={`focus-ink inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-full text-[12.5px] font-medium transition-all ${
+                    inspectorTab === "emergency"
+                      ? "bg-[#d92d20] text-white shadow-sm"
+                      : isDarkInspector
+                        ? "text-white/70 hover:text-white"
+                        : "text-[#d92d20] hover:bg-[#d92d20]/6"
                   }`}
                 >
-                  <ShieldAlert className="h-3.5 w-3.5" />
-                  <span>Darurat 5 Mnt</span>
+                  <span>Darurat 5M</span>
                 </button>
               </div>
 
-              {/* TAB A: SKRIP BALASAN SOPAN */}
-              {actionTab === "script" ? (
-                <div className="mt-4 rounded-[20px] border border-[#0f1e2e]/8 bg-white p-4">
-                  <p className="text-[12px] font-medium text-[#526476]">
-                    Balasan sopan untuk menguji keaslian pengirim:
+              {/* VIEW 1: KEPUTUSAN MANUSIA (HITL) — Calm, Uncluttered, Actionable */}
+              {inspectorTab === "decision" && (
+                <div className="mt-6">
+                  <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-[#526476]">
+                    Human-in-the-Loop
                   </p>
-                  <p className="mt-2 text-[13.5px] leading-[1.6] text-[#0f1e2e]">
-                    &ldquo;
-                    {analysis.suggestedAction.verificationScript ??
-                      "Halo, mohon maaf saya hanya melanjutkan transaksi melalui kanal atau rekening bersama resmi."}
-                    &rdquo;
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyToClipboard(
-                        analysis.suggestedAction.verificationScript ?? "",
-                        "script",
-                      )
-                    }
-                    className="focus-ink mt-3 inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-full border border-[#0f1e2e]/14 bg-[#f5f7f9] px-4 text-[12.5px] font-medium text-[#0f1e2e] transition-colors hover:bg-[#e7eff2]"
-                  >
-                    {copiedScript ? (
-                      <>
-                        <ClipboardCheck className="h-3.5 w-3.5 text-[#15803d]" />
-                        <span>Skrip Tersalin</span>
-                      </>
+                  <h3 className="mt-1 text-[23px] font-medium leading-[1.15] tracking-[-0.03em] text-[#0f1e2e]">
+                    Keputusan akhir di kamu.
+                  </h3>
+
+                  {/* Skrip Balas Sopan */}
+                  <div className="mt-5 border-t border-[#0f1e2e]/8 pt-5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[12.5px] font-medium text-[#526476]">
+                        Skrip balasan uji keaslian
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyToClipboard(
+                            analysis.suggestedAction.verificationScript ?? "",
+                            "script",
+                          )
+                        }
+                        className="focus-ink inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full bg-white px-3 text-[12px] font-medium text-[#0f1e2e] ring-1 ring-[#0f1e2e]/10 transition-colors hover:bg-[#eef2f5]"
+                      >
+                        {copiedScript ? (
+                          <>
+                            <ClipboardCheck className="h-3.5 w-3.5 text-[#15803d]" />
+                            <span>Tersalin</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            <span>Salin</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <p className="mt-2.5 text-[13.5px] leading-[1.65] text-[#0f1e2e]">
+                      &ldquo;
+                      {analysis.suggestedAction.verificationScript ??
+                        "Halo, mohon maaf saya hanya melanjutkan transaksi lewat rekening bersama atau kanal resmi."}
+                      &rdquo;
+                    </p>
+                  </div>
+
+                  {/* Report / Mark Safe Gate */}
+                  <div className="mt-6 border-t border-[#0f1e2e]/8 pt-5">
+                    {reportState.status === "reported" ? (
+                      <div className="space-y-4">
+                        <div className="flex items-start gap-2.5 rounded-[18px] bg-[#15803d]/10 p-4">
+                          <Webhook className="mt-0.5 h-4 w-4 shrink-0 text-[#15803d]" />
+                          <div>
+                            <p className="text-[13.5px] font-semibold text-[#15803d]">
+                              Terkirim ke Moderasi · Webhook OK
+                            </p>
+                            <p className="mt-0.5 text-[12px] leading-[1.5] text-[#334658]">
+                              Ref <code className="font-mono font-medium">{reportState.reportCode}</code>{" "}
+                              masuk ke{" "}
+                              <Link href="/moderation" className="font-medium underline">
+                                /moderation
+                              </Link>{" "}
+                              &amp; notifikasi Discord/Telegram bebas-PII terkirim ({reportState.webhookTime}).
+                            </p>
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12.5px] font-semibold text-[#0f1e2e]">
+                              Draf Laporan Resmi (IASC OJK / Bank)
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                copyToClipboard(reportState.draft ?? "", "draft")
+                              }
+                              className="focus-ink inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full bg-[#0f1e2e] px-3.5 text-[12px] font-medium text-white hover:bg-[#1a2e44]"
+                            >
+                              {copiedDraft ? (
+                                <>
+                                  <ClipboardCheck className="h-3.5 w-3.5 text-[#4ade80]" />
+                                  <span>Tersalin</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3.5 w-3.5" />
+                                  <span>Salin Draf</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                          <pre className="mt-2.5 max-h-[160px] overflow-auto whitespace-pre-wrap rounded-[16px] bg-white p-3.5 font-mono text-[11px] leading-[1.55] text-[#334658] ring-1 ring-[#0f1e2e]/8">
+                            {reportState.draft}
+                          </pre>
+                        </div>
+                      </div>
+                    ) : reportState.status === "marked_safe" ? (
+                      <div className="flex items-center justify-between gap-3 rounded-[18px] bg-white p-4 ring-1 ring-[#0f1e2e]/10">
+                        <span className="flex items-center gap-2.5 text-[13px] text-[#0f1e2e]">
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-[#15803d]" />
+                          Ditandai aman (tidak masuk moderasi).
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setReportState({ status: "idle" })}
+                          className="cursor-pointer text-[12px] font-medium text-[#526476] underline"
+                        >
+                          Urungkan
+                        </button>
+                      </div>
                     ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        <span>Salin Skrip</span>
-                      </>
+                      <div className="space-y-3.5">
+                        <input
+                          id="moderator-note"
+                          type="text"
+                          value={privateNote}
+                          onChange={(e) => setPrivateNote(e.target.value)}
+                          placeholder="Catatan privat untuk moderator (opsional)..."
+                          aria-label="Catatan privat untuk moderator"
+                          className="focus-ink min-h-[44px] w-full rounded-full border border-[#0f1e2e]/12 bg-white px-4 text-[13px] text-[#0f1e2e] placeholder:text-[#8696a6]"
+                        />
+
+                        {screenshotFile && (
+                          <label className="flex cursor-pointer items-start gap-2 text-[12px] text-[#526476]">
+                            <input
+                              type="checkbox"
+                              checked={optInScreenshot}
+                              onChange={(e) => setOptInScreenshot(e.target.checked)}
+                              className="mt-0.5 h-4 w-4 accent-[#0f1e2e]"
+                            />
+                            <span>
+                              Lampirkan screenshot ({screenshotFile.name}) ke storage privat moderator saja
+                            </span>
+                          </label>
+                        )}
+
+                        {needLoginPrompt && demoRole === "guest" && (
+                          <div className="rounded-[18px] bg-white p-4 ring-1 ring-[#0f1e2e]/12">
+                            <p className="text-[12.5px] leading-[1.5] text-[#0f1e2e]">
+                              Melapor memerlukan akun agar antrean moderasi tetap aman.
+                            </p>
+                            <div className="mt-3 flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={onQuickDemoUser}
+                                className="focus-ink inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-full bg-[#15803d] px-4 text-[12.5px] font-medium text-white hover:bg-[#166534]"
+                              >
+                                <UserCheck className="h-3.5 w-3.5" />
+                                <span>Aktifkan Demo User 1-Klik</span>
+                              </button>
+                              <Link
+                                href="/login"
+                                className="inline-flex min-h-[38px] items-center rounded-full px-3 text-[12.5px] font-medium text-[#526476] hover:text-[#0f1e2e]"
+                              >
+                                Login →
+                              </Link>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex flex-col gap-2.5 pt-1 sm:flex-row">
+                          <button
+                            type="button"
+                            onClick={handleReportClick}
+                            disabled={analysis.needsClarification}
+                            className="focus-ink inline-flex min-h-[46px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-full bg-[#0f1e2e] px-5 text-[13.5px] font-medium text-white transition-all hover:bg-[#1a2e44] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            <ShieldAlert className="h-4 w-4" />
+                            <span>Laporkan ke Moderator</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNeedLoginPrompt(false);
+                              setReportState({ status: "marked_safe" });
+                            }}
+                            className="focus-ink inline-flex min-h-[46px] cursor-pointer items-center justify-center rounded-full border border-[#0f1e2e]/14 bg-white px-5 text-[13.5px] font-medium text-[#0f1e2e] transition-colors hover:bg-[#eef2f5]"
+                          >
+                            Tandai Aman
+                          </button>
+                        </div>
+                      </div>
                     )}
-                  </button>
+                  </div>
                 </div>
-              ) : (
-                /* TAB B: PROTOKOL DARURAT 5 MENIT PER BANK / E-WALLET + IASC OJK */
-                <div className="mt-4 rounded-[20px] border border-[#d92d20]/20 bg-white p-4">
-                  <div className="flex flex-wrap gap-1.5">
+              )}
+
+              {/* VIEW 2: JEJAK AGEN (Unified Adaptive Plan + Live SSE Execution — Zero Duplication!) */}
+              {inspectorTab === "agent" && (
+                <div className="mt-6">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-white/50">
+                        Live Agentic Routing
+                      </p>
+                      <h3 className="mt-1 text-[23px] font-medium leading-[1.15] tracking-[-0.03em] text-white">
+                        Cara agen membedah.
+                      </h3>
+                    </div>
+                    <span className="rounded-full border border-white/15 bg-white/8 px-2.5 py-1 font-mono text-[10.5px] text-white/75">
+                      {analysis.analysisMode === "fallback_deterministic"
+                        ? "fallback"
+                        : "gemini-2.5-flash"}
+                    </span>
+                  </div>
+
+                  {/* Unified Architectural Step Log (No cliché neon-green checkmark circles!) */}
+                  <ol className="mt-6 divide-y divide-white/[0.08] border-y border-white/[0.08]">
+                    {displayedTraces.map((trace, idx) => {
+                      const planMatch = analysis.agentPlan.find(
+                        (p) => p.tool === trace.tool,
+                      );
+                      const isSkipped = trace.status === "skipped";
+                      const isWaiting = trace.status === "waiting_human";
+                      return (
+                        <li
+                          key={`${trace.tool}-${idx}`}
+                          className={`grid grid-cols-[28px_1fr] gap-3 py-3.5 ${
+                            isSkipped ? "opacity-45" : ""
+                          }`}
+                        >
+                          <div className="flex flex-col items-start pt-0.5">
+                            <span
+                              className={`font-mono text-[11px] tabular ${
+                                isSkipped
+                                  ? "text-white/35 line-through"
+                                  : isWaiting
+                                    ? "text-[#93c5fd]"
+                                    : "text-white/55"
+                              }`}
+                            >
+                              0{idx + 1}
+                            </span>
+                            <span
+                              aria-hidden="true"
+                              className={`mt-1.5 h-[5px] w-[5px] ${
+                                isSkipped
+                                  ? "bg-white/20"
+                                  : isWaiting
+                                    ? "bg-[#60a5fa]"
+                                    : "bg-white/80"
+                              }`}
+                            />
+                          </div>
+
+                          <div className="min-w-0">
+                            <div className="flex items-baseline justify-between gap-2">
+                              <span
+                                className={`truncate font-mono text-[12px] font-medium ${
+                                  isSkipped
+                                    ? "text-white/55 line-through"
+                                    : "text-white"
+                                }`}
+                              >
+                                {trace.tool}
+                              </span>
+                              <span className="shrink-0 font-mono text-[10.5px] text-white/45 tabular">
+                                {isSkipped
+                                  ? "dilewati"
+                                  : isWaiting
+                                    ? "menunggu"
+                                    : `${trace.durationMs ?? 0}ms`}
+                              </span>
+                            </div>
+                            {planMatch && (
+                              <p className="mt-0.5 text-[12.5px] font-medium text-white/85">
+                                {planMatch.label}
+                              </p>
+                            )}
+                            <p className="mt-0.5 text-[12px] leading-[1.5] text-white/55">
+                              {trace.summary}
+                            </p>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
+
+                  {isStreaming ? (
+                    <div className="mt-5 flex items-center gap-2 font-mono text-[11.5px] text-[#7dd3fc]">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Menjalankan langkah adaptif berikutnya...</span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setInspectorTab("decision")}
+                      className="focus-ink mt-6 inline-flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-white px-5 text-[13px] font-medium text-[#0f1e2e] transition-colors hover:bg-[#e7eff2]"
+                    >
+                      <span>Lanjut ke Keputusan Kamu</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* VIEW 3: DARURAT 5 MENIT — Calm Emergency Checklist by Bank / E-Wallet + IASC OJK */}
+              {inspectorTab === "emergency" && (
+                <div className="mt-6">
+                  <p className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-[#d92d20]">
+                    Protokol Penyelamatan Cepat
+                  </p>
+                  <h3 className="mt-1 text-[23px] font-medium leading-[1.15] tracking-[-0.03em] text-[#0f1e2e]">
+                    Langkah darurat 5 menit.
+                  </h3>
+
+                  {/* 5 Channel Pills */}
+                  <div className="mt-4 flex flex-wrap gap-1.5">
                     {BANK_EMERGENCY_GUIDES.map((bank) => (
                       <button
                         key={bank.id}
                         type="button"
                         onClick={() => setSelectedBank(bank.id)}
-                        className={`focus-ink min-h-[34px] cursor-pointer rounded-full border px-3 text-[12px] font-medium transition-colors ${
+                        className={`focus-ink min-h-[36px] cursor-pointer rounded-full px-3.5 text-[12px] font-medium transition-colors ${
                           selectedBank === bank.id
-                            ? "border-[#d92d20] bg-[#d92d20] text-white"
-                            : "border-[#0f1e2e]/12 bg-[#f5f7f9] text-[#334658] hover:border-[#d92d20]/40"
+                            ? "bg-[#d92d20] text-white"
+                            : "bg-white text-[#334658] ring-1 ring-[#0f1e2e]/10 hover:text-[#d92d20]"
                         }`}
                       >
                         {bank.id}
@@ -1019,28 +1221,30 @@ export function ForensicWorkbench({
                     ))}
                   </div>
 
-                  <div className="mt-3 rounded-[14px] bg-[#d92d20]/[0.06] p-3">
-                    <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#b42318]">
-                      <PhoneCall className="h-3.5 w-3.5 shrink-0" />
+                  {/* Official Hotline Strip */}
+                  <div className="mt-4 rounded-[18px] bg-[#d92d20]/[0.07] p-4">
+                    <div className="flex items-start gap-2 text-[13px] font-semibold text-[#b42318]">
+                      <PhoneCall className="mt-0.5 h-4 w-4 shrink-0" />
                       <span>
                         {activeBankGuide.name}: {activeBankGuide.hotline}
                       </span>
                     </div>
-                    <p className="mt-1 text-[12px] text-[#526476]">
-                      Rujukan lintas bank:{" "}
+                    <p className="mt-1.5 text-[12px] text-[#526476]">
+                      Koordinasi lintas bank:{" "}
                       <strong className="font-medium text-[#0f1e2e]">
                         IASC OJK (iasc.ojk.go.id / 157)
                       </strong>
                     </p>
                   </div>
 
-                  <ul className="mt-3 space-y-2">
+                  {/* Checkable Recovery Steps */}
+                  <ul className="mt-4 divide-y divide-[#0f1e2e]/8">
                     {activeBankGuide.steps.map((step, i) => {
                       const key = `${activeBankGuide.id}-${i}`;
                       const checked = Boolean(checkedSteps[key]);
                       return (
-                        <li key={key}>
-                          <label className="flex cursor-pointer items-start gap-2.5 text-[12.5px] leading-[1.5] text-[#0f1e2e]">
+                        <li key={key} className="py-2.5">
+                          <label className="flex cursor-pointer items-start gap-2.5 text-[13px] leading-[1.5] text-[#0f1e2e]">
                             <input
                               type="checkbox"
                               checked={checked}
@@ -1052,7 +1256,7 @@ export function ForensicWorkbench({
                               }
                               className="mt-1 h-4 w-4 shrink-0 accent-[#15803d]"
                             />
-                            <span className={checked ? "text-[#526476] line-through" : ""}>
+                            <span className={checked ? "text-[#7c8d9e] line-through" : ""}>
                               {step}
                             </span>
                           </label>
@@ -1061,14 +1265,14 @@ export function ForensicWorkbench({
                     })}
                   </ul>
 
-                  <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#0f1e2e]/8 pt-3">
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 pt-2">
                     <button
                       type="button"
                       onClick={handleRecordEmergency}
-                      className="focus-ink inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-full bg-[#d92d20] px-4 text-[12.5px] font-medium text-white hover:bg-[#b42318]"
+                      className="focus-ink inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-full bg-[#d92d20] px-5 text-[13px] font-medium text-white hover:bg-[#b42318]"
                     >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
                       <span>Catat Aktivasi Darurat</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
                     </button>
                     {emergencyRecordedAt && (
                       <span className="font-mono text-[11px] text-[#15803d]">
@@ -1078,156 +1282,8 @@ export function ForensicWorkbench({
                   </div>
                 </div>
               )}
-
-              {/* HITL REPORTING & MARK SAFE SECTION */}
-              <div className="mt-5 border-t border-[#0f1e2e]/10 pt-5">
-                {reportState.status === "reported" ? (
-                  /* Post-Approval State: Webhook OK + Copy-Ready Official Report Draft */
-                  <div className="space-y-3.5">
-                    <div className="rounded-[18px] border border-[#15803d]/25 bg-[#15803d]/[0.07] p-4">
-                      <div className="flex items-start gap-2.5">
-                        <Webhook className="mt-0.5 h-4 w-4 shrink-0 text-[#15803d]" />
-                        <div>
-                          <p className="text-[13.5px] font-semibold text-[#15803d]">
-                            Laporan Masuk Antrean Moderasi · Webhook OK
-                          </p>
-                          <p className="mt-0.5 text-[12px] leading-[1.5] text-[#334658]">
-                            Ref <code className="font-mono font-medium">{reportState.reportCode}</code>{" "}
-                            dikirim ke antrean{" "}
-                            <Link href="/moderation" className="font-medium underline">
-                              /moderation
-                            </Link>{" "}
-                            dan notifikasi Discord/Telegram bebas-PII terkirim ({reportState.webhookTime}).
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Official Report Draft (Ready to Copy for IASC OJK / Bank) */}
-                    <div className="rounded-[18px] border border-[#0f1e2e]/10 bg-white p-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[12.5px] font-semibold text-[#0f1e2e]">
-                          Draf Laporan Resmi Siap Salin (IASC OJK / Bank)
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            copyToClipboard(reportState.draft ?? "", "draft")
-                          }
-                          className="focus-ink inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-full bg-[#0f1e2e] px-3.5 text-[12px] font-medium text-white hover:bg-[#1a2e44]"
-                        >
-                          {copiedDraft ? (
-                            <>
-                              <ClipboardCheck className="h-3.5 w-3.5 text-[#4ade80]" />
-                              <span>Tersalin</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3.5 w-3.5" />
-                              <span>Salin Draf</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                      <pre className="mt-2.5 max-h-[160px] overflow-auto whitespace-pre-wrap rounded-[12px] bg-[#f5f7f9] p-3 font-mono text-[11px] leading-[1.55] text-[#334658]">
-                        {reportState.draft}
-                      </pre>
-                    </div>
-                  </div>
-                ) : reportState.status === "marked_safe" ? (
-                  <div className="flex items-center justify-between gap-3 rounded-[18px] border border-[#0f1e2e]/12 bg-white p-4">
-                    <div className="flex items-center gap-2.5 text-[13px] text-[#0f1e2e]">
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[#15803d]" />
-                      <span>
-                        Ditandai aman (<em>false positive</em>). Tidak masuk antrean moderasi.
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setReportState({ status: "idle" })}
-                      className="cursor-pointer text-[12px] font-medium text-[#526476] underline hover:text-[#0f1e2e]"
-                    >
-                      Urungkan
-                    </button>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    <label htmlFor="moderator-note" className="block text-[12.5px] font-medium text-[#334658]">
-                      Catatan privat untuk moderator (opsional, tidak dipublikasikan)
-                    </label>
-                    <input
-                      id="moderator-note"
-                      type="text"
-                      value={privateNote}
-                      onChange={(e) => setPrivateNote(e.target.value)}
-                      placeholder="Misal: Penjual minta DP 50% lewat WA lalu memblokir..."
-                      className="focus-ink min-h-[42px] w-full rounded-[14px] border border-[#0f1e2e]/12 bg-white px-3.5 text-[13px] text-[#0f1e2e] placeholder:text-[#8696a6]"
-                    />
-
-                    {screenshotFile && (
-                      <label className="flex cursor-pointer items-start gap-2 text-[12px] text-[#526476]">
-                        <input
-                          type="checkbox"
-                          checked={optInScreenshot}
-                          onChange={(e) => setOptInScreenshot(e.target.checked)}
-                          className="mt-0.5 h-4 w-4 accent-[#0f1e2e]"
-                        />
-                        <span>
-                          Sertakan screenshot ({screenshotFile.name}) ke storage privat moderator saja (opt-in)
-                        </span>
-                      </label>
-                    )}
-
-                    {/* Inline 1-Click Demo Login Prompt if Guest tries to report */}
-                    {needLoginPrompt && demoRole === "guest" && (
-                      <div className="rounded-[16px] border border-[#0f1e2e]/14 bg-white p-3.5">
-                        <p className="text-[12.5px] leading-[1.5] text-[#0f1e2e]">
-                          Melapor ke moderator memerlukan akun agar tidak disalahgunakan.
-                          Aktifkan akun sandbox 1-klik:
-                        </p>
-                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={onQuickDemoUser}
-                            className="focus-ink inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-full bg-[#15803d] px-4 text-[12.5px] font-medium text-white hover:bg-[#166534]"
-                          >
-                            <UserCheck className="h-3.5 w-3.5" />
-                            <span>Aktifkan Demo User 1-Klik</span>
-                          </button>
-                          <Link
-                            href="/login"
-                            className="inline-flex min-h-[38px] items-center rounded-full border border-[#0f1e2e]/15 px-3.5 text-[12.5px] font-medium text-[#0f1e2e] hover:bg-[#f5f7f9]"
-                          >
-                            Halaman Login →
-                          </Link>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="flex flex-col gap-2.5 pt-1 sm:flex-row">
-                      <button
-                        type="button"
-                        onClick={handleReportClick}
-                        disabled={analysis.needsClarification}
-                        className="focus-ink inline-flex min-h-[46px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-full bg-[#0f1e2e] px-5 text-[13.5px] font-medium text-white shadow-[0_10px_24px_-10px_rgba(15,30,46,0.45)] transition-all hover:bg-[#1a2e44] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
-                      >
-                        <ShieldAlert className="h-4 w-4" />
-                        <span>Laporkan ke Moderator</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleMarkSafeClick}
-                        className="focus-ink inline-flex min-h-[46px] cursor-pointer items-center justify-center rounded-full border border-[#0f1e2e]/16 bg-white px-5 text-[13.5px] font-medium text-[#0f1e2e] transition-colors hover:bg-[#f5f7f9]"
-                      >
-                        Tandai Aman
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
             </div>
-          </div>
+          </aside>
         </div>
       </div>
     </section>
