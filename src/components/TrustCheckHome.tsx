@@ -1,270 +1,187 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { InputType } from "@/lib/agent/types";
-import {
-  DEMO_PRESETS,
-  runAdaptiveLocalAnalysis,
-  type DemoPreset,
-  type DemoRole,
-  type WorkbenchAnalysis,
-} from "@/lib/trustcheck-demo";
+import { useCallback, useEffect, useRef } from "react";
+import { useTrustCheckSession } from "@/hooks/useTrustCheckSession";
 import { TrustCheckNavbar } from "@/components/TrustCheckNavbar";
-import { SpotKatHero } from "@/components/SpotKatHero";
-import { SpotKatSections } from "@/components/SpotKatSections";
 import { TrustCheckFooter } from "@/components/TrustCheckFooter";
-
-const MAX_SCREENSHOT_BYTES = 3 * 1024 * 1024;
-const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+import { HeroComposer } from "@/components/home/HeroComposer";
+import {
+  EvidenceAnatomyCard,
+  VerdictMonolith,
+} from "@/components/home/VerdictPanel";
+import { AgentTracePanel } from "@/components/home/AgentTracePanel";
+import { HitlDecisionPanel } from "@/components/home/HitlDecisionPanel";
+import { RescuePanel } from "@/components/home/RescuePanel";
+import { HowItWorksSection } from "@/components/home/HowItWorksSection";
+import { ArchiveCtaSection } from "@/components/home/ArchiveCtaSection";
 
 export function TrustCheckHome() {
-  const [demoRole, setDemoRole] = useState<DemoRole>("guest");
-  const [pendingModerationCount, setPendingModerationCount] = useState(3);
-
-  const [quickQuery, setQuickQuery] = useState("");
-  const [inputType, setInputType] = useState<InputType>("message");
-  const [inputText, setInputText] = useState(DEMO_PRESETS[0].sampleText);
-  const [activePresetId, setActivePresetId] = useState<string | null>(
-    DEMO_PRESETS[0].id,
-  );
-
-  const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
-  const [screenshotUrl, setScreenshotUrl] = useState<string | null>(null);
-  const [screenshotError, setScreenshotError] = useState<string | null>(null);
-  const [emergencyChecked, setEmergencyChecked] = useState(false);
-
-  const [analysis, setAnalysis] = useState<WorkbenchAnalysis>(
-    DEMO_PRESETS[0].result,
-  );
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [visibleTraceCount, setVisibleTraceCount] = useState(
-    DEMO_PRESETS[0].result.toolTrace.length,
-  );
-
-  const streamTimersRef = useRef<number[]>([]);
-
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem("trustcheck_demo_role") as DemoRole | null;
-      if (saved === "demo_user" || saved === "demo_moderator" || saved === "guest") {
-        setDemoRole(saved);
-      }
-    } catch {
-      // Ignore storage access errors
-    }
-  }, []);
+  const session = useTrustCheckSession();
+  const scrollTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
-      streamTimersRef.current.forEach((id) => window.clearTimeout(id));
-      if (screenshotUrl) URL.revokeObjectURL(screenshotUrl);
+      if (scrollTimerRef.current !== null) {
+        window.clearTimeout(scrollTimerRef.current);
+      }
     };
-  }, [screenshotUrl]);
+  }, []);
 
-  const handleSelectRole = useCallback((role: DemoRole) => {
-    setDemoRole(role);
-    try {
-      window.localStorage.setItem("trustcheck_demo_role", role);
-    } catch {
-      // Ignore storage errors
+  const scrollToElement = useCallback((elementId: string) => {
+    if (scrollTimerRef.current !== null) {
+      window.clearTimeout(scrollTimerRef.current);
     }
+    window.requestAnimationFrame(() => {
+      scrollTimerRef.current = window.setTimeout(() => {
+        const el = document.getElementById(elementId);
+        el?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 40);
+    });
   }, []);
 
-  const clearStreamTimers = useCallback(() => {
-    streamTimersRef.current.forEach((id) => window.clearTimeout(id));
-    streamTimersRef.current = [];
-  }, []);
+  const handleRunCheck = useCallback(() => {
+    if (!session.inputText.trim() && !session.screenshotFile) {
+      return;
+    }
+    void session.runCheck();
+    scrollToElement("hasil-bedah");
+  }, [session, scrollToElement]);
 
-  const animateAgentResult = useCallback(
-    (nextResult: WorkbenchAnalysis) => {
-      clearStreamTimers();
-      setAnalysis(nextResult);
-      setIsStreaming(true);
-      setVisibleTraceCount(1);
-
-      const total = nextResult.toolTrace.length;
-      for (let i = 1; i <= total; i++) {
-        const timerId = window.setTimeout(() => {
-          setVisibleTraceCount(i);
-          if (i === total) {
-            setIsStreaming(false);
-          }
-        }, i * 240);
-        streamTimersRef.current.push(timerId);
+  const handleEmergencyCheckedChange = useCallback(
+    (checked: boolean) => {
+      session.setEmergencyChecked(checked);
+      if (checked) {
+        scrollToElement("bento-aksi");
       }
     },
-    [clearStreamTimers],
+    [session, scrollToElement],
   );
 
-  const scrollToResult = useCallback(() => {
-    const el = document.getElementById("hasil-bedah");
-    el?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, []);
-
-  const scrollToLookup = useCallback(() => {
-    const el = document.getElementById("cek-bukti");
-    el?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, []);
-
-  const handleUploadScreenshot = useCallback(
-    (file: File) => {
-      if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
-        setScreenshotError("Format gambar harus JPG, PNG, atau WEBP.");
-        scrollToLookup();
-        return;
-      }
-      if (file.size > MAX_SCREENSHOT_BYTES) {
-        setScreenshotError("Ukuran screenshot melebihi batas 3 MB. Kompres gambar lalu coba lagi.");
-        scrollToLookup();
-        return;
-      }
-
-      setScreenshotError(null);
-      if (screenshotUrl) URL.revokeObjectURL(screenshotUrl);
-      const nextUrl = URL.createObjectURL(file);
-      setScreenshotFile(file);
-      setScreenshotUrl(nextUrl);
-      setInputType("screenshot");
-      setActivePresetId(null);
-      scrollToLookup();
-    },
-    [screenshotUrl, scrollToLookup],
-  );
-
-  const handleRemoveScreenshot = useCallback(() => {
-    if (screenshotUrl) URL.revokeObjectURL(screenshotUrl);
-    setScreenshotFile(null);
-    setScreenshotUrl(null);
-    setScreenshotError(null);
-  }, [screenshotUrl]);
-
-  const handleSelectPreset = useCallback(
-    (preset: DemoPreset) => {
-      setActivePresetId(preset.id);
-      setInputType(preset.inputType);
-      setInputText(preset.sampleText);
-      setQuickQuery(preset.sampleText);
-      setEmergencyChecked(false);
-      animateAgentResult(preset.result);
-      scrollToResult();
-    },
-    [animateAgentResult, scrollToResult],
-  );
-
-  const executeCheck = useCallback(
-    (overrideText?: string) => {
-      const textToCheck = (overrideText ?? inputText).trim();
-      if (!textToCheck && !screenshotFile) {
-        handleSelectPreset(DEMO_PRESETS[0]);
-        return;
-      }
-
-      const matchedPreset = DEMO_PRESETS.find(
-        (p) => p.sampleText.trim() === textToCheck && !screenshotFile,
-      );
-      if (matchedPreset) {
-        setActivePresetId(matchedPreset.id);
-        animateAgentResult(matchedPreset.result);
-        scrollToResult();
-        return;
-      }
-
-      setActivePresetId(null);
-      const detectedType: InputType = screenshotFile
-        ? "screenshot"
-        : /^https?:\/\//i.test(textToCheck)
-          ? "url"
-          : /^[0-9\-\+\s]{8,20}$/.test(textToCheck)
-            ? "phone"
-            : inputType;
-
-      const computed = runAdaptiveLocalAnalysis({
-        inputType: detectedType,
-        text: textToCheck,
-        hasScreenshot: Boolean(screenshotFile),
-        screenshotName: screenshotFile?.name,
-      });
-      animateAgentResult(computed);
-      scrollToResult();
-    },
-    [animateAgentResult, handleSelectPreset, inputText, inputType, screenshotFile, scrollToResult],
-  );
-
-  const handleQuickSubmit = useCallback(
-    (query: string) => {
-      const trimmed = query.trim();
-      if (trimmed) {
-        setInputText(trimmed);
-        executeCheck(trimmed);
-      } else {
-        executeCheck();
-      }
-    },
-    [executeCheck],
-  );
-
-  const handleSubmitClarification = useCallback(
-    (reply: string) => {
-      const computed = runAdaptiveLocalAnalysis({
-        inputType: analysis.inputType,
-        text: "",
-        hasScreenshot: Boolean(screenshotFile),
-        screenshotName: screenshotFile?.name,
-        parentCheck: analysis,
-        clarificationReply: reply,
-      });
-      setActivePresetId(null);
-      animateAgentResult(computed);
-    },
-    [analysis, animateAgentResult, screenshotFile],
-  );
+  const handleResetCheck = useCallback(() => {
+    session.resetCheck();
+    scrollToElement("cek-bukti");
+  }, [session, scrollToElement]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#f8fafc] text-[#1e293b]">
+    <div className="flex min-h-screen flex-col bg-[#F7F9FC] text-[#0F172A]">
       <TrustCheckNavbar
-        demoRole={demoRole}
-        onSelectRole={handleSelectRole}
-        pendingModerationCount={pendingModerationCount}
+        demoRole={session.demoRole}
+        onSelectRole={session.selectRole}
+        pendingModerationCount={session.pendingModerationCount}
       />
 
       <main className="flex-1">
-        <SpotKatHero
-          quickQuery={quickQuery}
-          onQuickQueryChange={setQuickQuery}
-          onQuickSubmit={handleQuickSubmit}
-          onSelectPreset={handleSelectPreset}
-          onUploadScreenshot={handleUploadScreenshot}
-          activePresetId={activePresetId}
+        {/* Act I — Editorial Hero & Unified Forensic Intake Workbench */}
+        <HeroComposer
+          inputType={session.inputType}
+          onInputTypeChange={session.setInputType}
+          inputText={session.inputText}
+          onInputTextChange={session.setInputText}
+          screenshotFile={session.screenshotFile}
+          screenshotUrl={session.screenshotUrl}
+          screenshotError={session.screenshotError}
+          onUploadScreenshot={session.uploadScreenshot}
+          onRemoveScreenshot={session.removeScreenshot}
+          emergencyChecked={session.emergencyChecked}
+          onEmergencyCheckedChange={handleEmergencyCheckedChange}
+          isStreaming={session.isStreaming}
+          onSubmit={handleRunCheck}
+          statsSummary={session.statsSummary}
         />
 
-        <SpotKatSections
-          inputType={inputType}
-          onInputTypeChange={setInputType}
-          inputText={inputText}
-          onInputTextChange={(val) => {
-            setInputText(val);
-            if (activePresetId) setActivePresetId(null);
-          }}
-          screenshotFile={screenshotFile}
-          screenshotUrl={screenshotUrl}
-          screenshotError={screenshotError}
-          onUploadScreenshot={handleUploadScreenshot}
-          onRemoveScreenshot={handleRemoveScreenshot}
-          emergencyChecked={emergencyChecked}
-          onEmergencyCheckedChange={setEmergencyChecked}
-          onRunCheck={() => executeCheck()}
-          onSelectPreset={handleSelectPreset}
-          onSubmitClarification={handleSubmitClarification}
-          activePresetId={activePresetId}
-          analysis={analysis}
-          isStreaming={isStreaming}
-          visibleTraceCount={visibleTraceCount}
-          demoRole={demoRole}
-          onQuickDemoUser={() => handleSelectRole("demo_user")}
-          onReportSubmitted={() => setPendingModerationCount((c) => c + 1)}
-        />
+        {/* Act II — Progressive Forensic Dossier (collapsed when idle) */}
+        {!session.hasActiveAnalysis && session.emergencyChecked && (
+          <section
+            id="bento-aksi"
+            aria-label="Protokol Darurat 5 Menit"
+            className="anim-reveal scroll-mt-[84px] border-y border-[#E2E8F0] bg-[#EEF2F7]/60 py-10"
+          >
+            <div className="mx-auto max-w-[1240px] px-5 sm:px-8">
+              <RescuePanel
+                analysis={session.analysis}
+                emergencyChecked={session.emergencyChecked}
+                emergencyRecordedAt={session.emergencyRecordedAt}
+                onRecordEmergency={session.recordEmergency}
+                standaloneEmergency
+              />
+            </div>
+          </section>
+        )}
+
+        {session.hasActiveAnalysis && (
+          <section
+            aria-label="Hasil Bedah Forensik"
+            className="anim-reveal border-y border-[#E2E8F0] bg-[#EEF2F7]/60 py-12"
+          >
+            <div className="mx-auto max-w-[1240px] px-5 sm:px-8">
+              {/* Zone A: Verdict Monolith + Inline Adaptive Clarification */}
+              <div id="hasil-bedah" className="scroll-mt-[84px]">
+                <VerdictMonolith
+                  analysis={session.analysis}
+                  isStreaming={session.isStreaming}
+                  onSubmitClarification={session.submitClarification}
+                  onResetCheck={handleResetCheck}
+                />
+              </div>
+
+              {/* Zone B: Evidence Anatomy + Co-Located Live AI Agent Trace */}
+              <div className="mt-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+                <div className="lg:col-span-7">
+                  <EvidenceAnatomyCard
+                    analysis={session.analysis}
+                    isStreaming={session.isStreaming}
+                  />
+                </div>
+                <div className="lg:col-span-5">
+                  <AgentTracePanel
+                    analysis={session.analysis}
+                    isStreaming={session.isStreaming}
+                    visibleTraceCount={session.visibleTraceCount}
+                  />
+                </div>
+              </div>
+
+              {/* Zone C: Human-in-the-Loop Gate + Rescue Dock */}
+              <div
+                id="bento-aksi"
+                className="mt-6 grid scroll-mt-[84px] grid-cols-1 items-stretch gap-6 lg:grid-cols-12"
+              >
+                <div className="flex flex-col lg:col-span-6 [&>*]:flex-1">
+                  <HitlDecisionPanel
+                    analysis={session.analysis}
+                    isStreaming={session.isStreaming}
+                    demoRole={session.demoRole}
+                    screenshotFile={session.screenshotFile}
+                    reportState={session.reportState}
+                    isSubmittingReport={session.isSubmittingReport}
+                    reportError={session.reportError}
+                    onQuickDemoUser={() => session.selectRole("demo_user")}
+                    onSubmitReport={session.submitReport}
+                    onMarkSafe={session.markSafe}
+                    onUndoMarkSafe={session.undoMarkSafe}
+                  />
+                </div>
+                <div className="flex flex-col lg:col-span-6 [&>*]:flex-1">
+                  <RescuePanel
+                    analysis={session.analysis}
+                    emergencyChecked={session.emergencyChecked}
+                    emergencyRecordedAt={session.emergencyRecordedAt}
+                    onRecordEmergency={session.recordEmergency}
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Act III — Calm Editorial Context */}
+        <HowItWorksSection />
+
+        {/* Act IV — Community Archive Strip */}
+        <ArchiveCtaSection statsSummary={session.statsSummary} />
       </main>
 
+      {/* Act V — Grounded Footer */}
       <TrustCheckFooter />
     </div>
   );
