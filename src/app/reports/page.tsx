@@ -33,6 +33,7 @@ const CATEGORY_FILTERS: { id: string; label: string }[] = [
   { id: "marketplace_fraud", label: "Penipuan Olshop" },
   { id: "fake_cs", label: "CS Palsu" },
   { id: "investment_scam", label: "Investasi Bodong" },
+  { id: "other", label: "Indikasi Lainnya" },
 ];
 
 export default function ReportsArchivePage() {
@@ -43,12 +44,32 @@ export default function ReportsArchivePage() {
     }
     return "all";
   });
-  const [category, setCategory] = useState("all");
-  const [queryInput, setQueryInput] = useState("");
-  const [activeQuery, setActiveQuery] = useState("");
+  const [category, setCategory] = useState(() => {
+    if (typeof window !== "undefined") {
+      const cat = new URLSearchParams(window.location.search).get("category");
+      if (cat && CATEGORY_FILTERS.some((c) => c.id === cat)) return cat;
+    }
+    return "all";
+  });
+  const [queryInput, setQueryInput] = useState(() => {
+    if (typeof window !== "undefined") {
+      return new URLSearchParams(window.location.search).get("q") ?? "";
+    }
+    return "";
+  });
+  const [activeQuery, setActiveQuery] = useState(() => {
+    if (typeof window !== "undefined") {
+      return new URLSearchParams(window.location.search).get("q") ?? "";
+    }
+    return "";
+  });
   const [items, setItems] = useState<PublicReportRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [visibleCount, setVisibleCount] = useState(10);
+  const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
+  const [loadedKey, setLoadedKey] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const currentFilterKey = `${scope}|${category}|${activeQuery}`;
+  const loading = loadedKey !== currentFilterKey;
 
   const heroSectionRef = useRef<HTMLElement>(null);
   const heroBgRef = useRef<HTMLImageElement>(null);
@@ -131,6 +152,18 @@ export default function ReportsArchivePage() {
       category,
       q: activeQuery,
     });
+
+    if (typeof window !== "undefined") {
+      const urlQs = new URLSearchParams();
+      if (scope !== "all") urlQs.set("scope", scope);
+      if (category !== "all") urlQs.set("category", category);
+      if (activeQuery) urlQs.set("q", activeQuery);
+      const nextUrl = urlQs.toString()
+        ? `${window.location.pathname}?${urlQs.toString()}`
+        : window.location.pathname;
+      window.history.replaceState(null, "", nextUrl);
+    }
+
     fetch(`/api/reports?${qs.toString()}`)
       .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
       .then(({ ok, data }) => {
@@ -140,18 +173,19 @@ export default function ReportsArchivePage() {
         } else {
           setError(null);
           setItems(data.items ?? []);
+          setVisibleCount(10);
         }
-        setLoading(false);
+        setLoadedKey(currentFilterKey);
       })
       .catch((err) => {
         if (!active) return;
         setError(err instanceof Error ? err.message : "Gagal memuat arsip.");
-        setLoading(false);
+        setLoadedKey(currentFilterKey);
       });
     return () => {
       active = false;
     };
-  }, [scope, category, activeQuery]);
+  }, [scope, category, activeQuery, currentFilterKey]);
 
   function handleSearch(e: React.FormEvent) {
     e.preventDefault();
@@ -343,8 +377,31 @@ export default function ReportsArchivePage() {
                 </Link>
               </div>
             ) : (
-              <div ref={gridRef} className="grid grid-cols-1 gap-5 md:grid-cols-2">
-                {items.map((item) => (
+              <>
+                <div className="mb-4 flex items-center justify-between text-[13px] font-medium text-[#64748B]">
+                  <span>
+                    Menampilkan{" "}
+                    <strong className="font-semibold text-[#0F172A] tabular">
+                      {Math.min(visibleCount, items.length)}
+                    </strong>{" "}
+                    dari{" "}
+                    <strong className="font-semibold text-[#0F172A] tabular">
+                      {items.length}
+                    </strong>{" "}
+                    laporan terverifikasi
+                  </span>
+                </div>
+                <div ref={gridRef} className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                {items.slice(0, visibleCount).map((item) => {
+                  const isExpanded = Boolean(expandedCards[item.id]);
+                  const indicators = Array.isArray(item.public_indicators)
+                    ? item.public_indicators
+                    : [];
+                  const shownIndicators = isExpanded
+                    ? indicators
+                    : indicators.slice(0, 3);
+                  const hiddenCount = Math.max(0, indicators.length - 3);
+                  return (
                   <article
                     key={item.id}
                     className="flex flex-col justify-between rounded-[20px] border border-[#0F172A]/10 bg-white p-6 shadow-[0_14px_34px_-24px_rgba(15,23,42,0.14)] transition-transform duration-300 hover:-translate-y-1"
@@ -378,19 +435,34 @@ export default function ReportsArchivePage() {
                         {item.public_summary}
                       </p>
 
-                      {Array.isArray(item.public_indicators) &&
-                        item.public_indicators.length > 0 && (
-                          <ul className="mt-4 flex flex-wrap gap-1.5">
-                            {item.public_indicators.map((ind, idx) => (
-                              <li
-                                key={idx}
-                                className="rounded-[8px] bg-[#F1F5F9] px-2.5 py-1 text-[12px] font-medium text-[#334155]"
+                      {indicators.length > 0 && (
+                        <ul className="mt-4 flex flex-wrap items-center gap-1.5">
+                          {shownIndicators.map((ind, idx) => (
+                            <li
+                              key={idx}
+                              className="rounded-[8px] bg-[#F1F5F9] px-2.5 py-1 text-[12px] font-medium text-[#334155]"
+                            >
+                              {ind}
+                            </li>
+                          ))}
+                          {hiddenCount > 0 && (
+                            <li>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedCards((prev) => ({
+                                    ...prev,
+                                    [item.id]: !isExpanded,
+                                  }))
+                                }
+                                className="cursor-pointer rounded-[8px] border border-[#0F172A]/12 bg-white px-2.5 py-1 text-[12px] font-semibold text-[#2554D7] hover:bg-[#EEF2F7]"
                               >
-                                {ind}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
+                                {isExpanded ? "Ringkas" : `+${hiddenCount} lainnya`}
+                              </button>
+                            </li>
+                          )}
+                        </ul>
+                      )}
                     </div>
 
                     <div className="mt-5 flex items-center justify-between border-t border-[#E2E8F0] pt-3.5 text-[12px] text-[#64748B]">
@@ -405,8 +477,21 @@ export default function ReportsArchivePage() {
                       <span>Indikasi awal · Non-PII</span>
                     </div>
                   </article>
-                ))}
+                  );
+                })}
               </div>
+              {visibleCount < items.length && (
+                <div className="mt-8 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((prev) => prev + 10)}
+                    className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border border-[#0F172A]/15 bg-white px-6 text-[13.5px] font-semibold text-[#0F172A] shadow-xs transition-colors hover:bg-[#EEF2F7]"
+                  >
+                    <span>Muat Lebih Banyak ({items.length - visibleCount} lagi)</span>
+                  </button>
+                </div>
+              )}
+              </>
             )}
           </div>
         </div>

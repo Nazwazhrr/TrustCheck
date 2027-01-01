@@ -297,7 +297,7 @@ export function runDeterministicForensics(params: {
     },
     {
       id: "probe",
-      tool: "probe_url_and_domain",
+      tool: "probe_url_live",
       label: extractedUrls.length > 0 ? "Bedah domain & ekstensi tautan" : "Lewati probe URL (tidak ada tautan)",
       reason: extractedUrls.length > 0
         ? "Memeriksa ekstensi .apk, TLD berisiko, dan kemiripan merek."
@@ -311,7 +311,7 @@ export function runDeterministicForensics(params: {
     },
     {
       id: "ai",
-      tool: "gemini_forensic_reasoner",
+      tool: "agent_forensic_synthesis",
       label: "Sintesis forensik AI Agent & Risk Floor",
       reason: "Menilai konteks sosial-rekayasa di dalam batas <untrusted_suspect_content>.",
     },
@@ -330,7 +330,7 @@ export function runDeterministicForensics(params: {
   const probeTrace: ToolTraceItem =
     extractedUrls.length > 0
       ? {
-          tool: "probe_url_and_domain",
+          tool: "probe_url_live",
           status: "completed",
           durationMs: 14,
           summary: hasApkExtension
@@ -340,7 +340,7 @@ export function runDeterministicForensics(params: {
               : "Tautan diperiksa & di-defang aman.",
         }
       : {
-          tool: "probe_url_and_domain",
+          tool: "probe_url_live",
           status: "skipped",
           durationMs: 0,
           summary: "Dilewati otomatis (tidak ada URL dalam bukti).",

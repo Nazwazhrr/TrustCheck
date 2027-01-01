@@ -245,8 +245,20 @@ export function V2Home() {
   const [optInScreenshot, setOptInScreenshot] = useState(false);
   const [needLoginPrompt, setNeedLoginPrompt] = useState(false);
   const [rescueTab, setRescueTab] = useState<"script" | "emergency">("script");
-  const [selectedBank, setSelectedBank] =
-    useState<BankEmergencyGuide["id"]>("BCA");
+  const [bankSelection, setBankSelection] = useState<{
+    analysisId: string | null;
+    bank: BankEmergencyGuide["id"];
+  }>({ analysisId: null, bank: "BCA" });
+  const recommendedChannel = session.analysis?.suggestedAction?.recommendedBankChannel;
+  const matchedGuideBank = BANK_EMERGENCY_GUIDES.find(
+    (g) => g.id === recommendedChannel,
+  )?.id;
+  const selectedBank: BankEmergencyGuide["id"] =
+    bankSelection.analysisId === (session.analysis?.id ?? null)
+      ? bankSelection.bank
+      : (matchedGuideBank ?? "BCA");
+  const setSelectedBank = (bank: BankEmergencyGuide["id"]) =>
+    setBankSelection({ analysisId: session.analysis?.id ?? null, bank });
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
   const [copiedScript, setCopiedScript] = useState(false);
   const [copiedDraft, setCopiedDraft] = useState(false);
@@ -740,6 +752,16 @@ export function V2Home() {
               <form
                 ref={cekBuktiCardRef}
                 onSubmit={handleComposerSubmit}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const file = e.dataTransfer.files?.[0];
+                  if (file && file.type.startsWith("image/")) {
+                    session.uploadScreenshot(file);
+                  }
+                }}
                 className="relative mt-8 overflow-hidden rounded-[20px] border border-[#0F172A]/12 bg-white shadow-[0_16px_36px_-24px_rgba(15,23,42,0.16)] transition-colors focus-within:border-[#2554D7] will-change-transform"
               >
                 {session.isStreaming && (
@@ -792,6 +814,19 @@ export function V2Home() {
                   rows={5}
                   value={session.inputText}
                   onChange={(e) => session.setInputText(e.target.value)}
+                  onPaste={(e) => {
+                    const items = e.clipboardData?.items;
+                    if (!items) return;
+                    for (const item of items) {
+                      if (item.type.startsWith("image/")) {
+                        const file = item.getAsFile();
+                        if (file) {
+                          session.uploadScreenshot(file);
+                          break;
+                        }
+                      }
+                    }
+                  }}
                   onKeyDown={(e) => {
                     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                       e.preventDefault();

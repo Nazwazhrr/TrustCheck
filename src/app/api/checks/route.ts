@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
 import { runDeterministicForensics } from "@/lib/agent/forensics";
 import { runAgenticForensicsLoop } from "@/lib/agent/gemini";
@@ -11,9 +10,10 @@ import type {
   ScamCategory,
   ToolTraceItem,
 } from "@/lib/agent/types";
+import { buildCookieHeader, resolveActorContext } from "@/lib/security/actor";
 import { hashIdentifier } from "@/lib/security/hmac";
 import { redactPublicPii } from "@/lib/security/redactor";
-import { createClient, createServiceRoleClient } from "@/lib/supabase/server";
+import { createServiceRoleClient } from "@/lib/supabase/server";
 import type { WorkbenchAnalysis } from "@/lib/trustcheck-demo";
 
 const MAX_SCREENSHOT_BYTES = 3 * 1024 * 1024;
@@ -25,6 +25,20 @@ const VALID_INPUT_TYPES = new Set<InputType>([
   "message",
   "screenshot",
 ]);
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface ParentSessionRow {
+  id: string;
+  user_id: string | null;
+  guest_session_hash: string | null;
+  is_demo: boolean;
+  input_type: InputType;
+  masked_identifier: string;
+  summary_excerpt: string;
+  session_status: string;
+  needs_clarification: boolean;
+  category: ScamCategory;
+}
 
 function sseChunk(event: Record<string, unknown>): Uint8Array {
   const encoder = new TextEncoder();
@@ -34,9 +48,8 @@ function sseChunk(event: Record<string, unknown>): Uint8Array {
 export async function POST(req: NextRequest) {
   let inputType: InputType = "message";
   let text = "";
-  let parentCheckId: string | null = null;
+  let rawParentCheckId: string | null = null;
   let clarificationReply: string | undefined;
-  let isDemo = true;
   let imageBase64: string | undefined;
   let imageMimeType: string | undefined;
   let screenshotName: string | undefined;
@@ -49,10 +62,9 @@ export async function POST(req: NextRequest) {
       inputType = VALID_INPUT_TYPES.has(rawType) ? rawType : "message";
       text = String(form.get("text") || "");
       const rawParent = form.get("parentCheckId");
-      parentCheckId = rawParent ? String(rawParent) : null;
+      rawParentCheckId = rawParent ? String(rawParent).trim() || null : null;
       const rawClarify = form.get("clarificationReply");
       clarificationReply = rawClarify ? String(rawClarify) : undefined;
-      isDemo = String(form.get("isDemo") ?? "true") !== "false";
 
       const file = form.get("screenshot");
       if (file instanceof File && file.size > 0) {
@@ -80,15 +92,17 @@ export async function POST(req: NextRequest) {
         text?: string;
         parentCheckId?: string | null;
         clarificationReply?: string;
-        isDemo?: boolean;
       };
       if (body.inputType && VALID_INPUT_TYPES.has(body.inputType)) {
         inputType = body.inputType;
       }
       text = typeof body.text === "string" ? body.text : "";
-      parentCheckId = body.parentCheckId ?? null;
-      clarificationReply = body.clarificationReply;
-      isDemo = body.isDemo ?? true;
+      rawParentCheckId =
+        typeof body.parentCheckId === "string" && body.parentCheckId.trim()
+          ? body.parentCheckId.trim()
+          : null;
+      clarificationReply =
+        typeof body.clarificationReply === "string" ? body.clarificationReply : undefined;
     }
   } catch {
     return new Response(JSON.stringify({ error: "Payload tidak valid." }), {
@@ -104,42 +118,107 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Resolve guest or authenticated user identity
-  const cookieStore = await cookies();
-  let guestToken = cookieStore.get("tc_guest_session")?.value;
+  // Resolve actor identity & demo/production scope strictly on the server
+  const actor = await resolveActorContext(req);
+  const isDemo = actor.isDemo;
+  const authUserId = actor.authUserId;
+
+  let guestToken = actor.guestToken;
+  let guestSessionHash = actor.guestSessionHash;
   let shouldSetGuestCookie = false;
   if (!guestToken) {
     guestToken = randomUUID();
+    guestSessionHash = hashIdentifier(guestToken);
     shouldSetGuestCookie = true;
-  }
-  const guestSessionHash = hashIdentifier(guestToken);
-
-  let authUserId: string | null = null;
-  try {
-    const authClient = await createClient();
-    const { data } = await authClient.auth.getUser();
-    authUserId = data.user?.id ?? null;
-  } catch {
-    authUserId = null;
+  } else if (!guestSessionHash) {
+    guestSessionHash = hashIdentifier(guestToken);
   }
 
   const supabase = createServiceRoleClient();
 
-  // Best-effort rate limiting
+  // Best-effort rate limiting (consume_rate_limit returns table row(s))
   try {
-    const { data: allowed } = await supabase.rpc("consume_rate_limit", {
+    const { data: rateData, error: rateError } = await supabase.rpc("consume_rate_limit", {
       p_key: `checks:${authUserId || guestSessionHash}`,
       p_limit: 40,
       p_window_seconds: 3600,
     });
-    if (allowed === false) {
+    if (rateError) {
+      console.error("[/api/checks] consume_rate_limit RPC error:", rateError.message);
+    } else {
+      const row = Array.isArray(rateData) ? rateData[0] : rateData;
+      if (row && typeof row === "object" && (row as { allowed?: boolean }).allowed === false) {
+        return new Response(
+          JSON.stringify({
+            error: "Batas pemeriksaan per jam tercapai. Coba lagi nanti.",
+            resetAt: (row as { reset_at?: string }).reset_at ?? null,
+          }),
+          { status: 429, headers: { "Content-Type": "application/json" } },
+        );
+      }
+    }
+  } catch (err) {
+    console.error("[/api/checks] consume_rate_limit exception:", err);
+  }
+
+  // Validate parentCheckId (UUID format + ownership + scope) and enrich missing text from parent
+  let parentCheckId: string | null = null;
+  let validatedParentSession: ParentSessionRow | null = null;
+
+  if (rawParentCheckId) {
+    if (!UUID_REGEX.test(rawParentCheckId)) {
       return new Response(
-        JSON.stringify({ error: "Batas pemeriksaan per jam tercapai. Coba lagi nanti." }),
-        { status: 429, headers: { "Content-Type": "application/json" } },
+        JSON.stringify({ error: "Format parentCheckId tidak valid." }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
       );
     }
-  } catch {
-    // Non-blocking if rate limit RPC is unavailable
+
+    const { data: parentRow, error: parentErr } = await supabase
+      .from("check_sessions")
+      .select(
+        "id, user_id, guest_session_hash, is_demo, input_type, masked_identifier, summary_excerpt, session_status, needs_clarification, category",
+      )
+      .eq("id", rawParentCheckId)
+      .maybeSingle();
+
+    if (parentErr) {
+      console.error("[/api/checks] fetch parent check_session error:", parentErr.message);
+      return new Response(
+        JSON.stringify({ error: "Gagal memverifikasi sesi klarifikasi induk." }),
+        { status: 500, headers: { "Content-Type": "application/json" } },
+      );
+    }
+
+    if (!parentRow) {
+      return new Response(
+        JSON.stringify({ error: "Sesi pemeriksaan induk tidak ditemukan." }),
+        { status: 404, headers: { "Content-Type": "application/json" } },
+      );
+    }
+
+    const ownerMatches =
+      (authUserId !== null && parentRow.user_id === authUserId) ||
+      (guestSessionHash !== null && parentRow.guest_session_hash === guestSessionHash) ||
+      (isDemo && parentRow.is_demo === true && parentRow.user_id === null);
+
+    if (!ownerMatches || parentRow.is_demo !== isDemo) {
+      return new Response(
+        JSON.stringify({ error: "Akses ke sesi pemeriksaan induk ditolak." }),
+        { status: 403, headers: { "Content-Type": "application/json" } },
+      );
+    }
+
+    validatedParentSession = parentRow as ParentSessionRow;
+    parentCheckId = validatedParentSession.id;
+
+    if (!text.trim()) {
+      text = [validatedParentSession.masked_identifier, validatedParentSession.summary_excerpt]
+        .filter(Boolean)
+        .join(" — ");
+      if (!imageBase64 && VALID_INPUT_TYPES.has(validatedParentSession.input_type)) {
+        inputType = validatedParentSession.input_type;
+      }
+    }
   }
 
   const stream = new ReadableStream({
@@ -170,6 +249,7 @@ export async function POST(req: NextRequest) {
           inputType,
           rawText: text,
           clarificationReply,
+          isDemo,
           forensics,
           supabase,
           imageBase64,
@@ -216,7 +296,7 @@ export async function POST(req: NextRequest) {
           const agentReasoning =
             "Input hanya berupa nomor atau rekening tanpa kronologi, tautan, atau tangkapan layar sehingga AI Agent menahan skor (insufficient_data).";
 
-          await supabase.from("check_sessions").insert({
+          const { error: clarifyInsertError } = await supabase.from("check_sessions").insert({
             id: sessionId,
             parent_check_id: parentCheckId,
             user_id: authUserId,
@@ -246,6 +326,13 @@ export async function POST(req: NextRequest) {
             session_status: "needs_clarification",
             is_demo: isDemo,
           });
+
+          if (clarifyInsertError) {
+            console.error(
+              "[/api/checks] insert check_sessions (needs_clarification) failed:",
+              clarifyInsertError.message,
+            );
+          }
 
           const result: WorkbenchAnalysis = {
             id: sessionId,
@@ -342,8 +429,11 @@ export async function POST(req: NextRequest) {
             toolTraces.push(probeTrace);
             controller.enqueue(sseChunk({ type: "tool_result", trace: probeTrace }));
           }
-          if (text.trim() && !toolTraces.some((t) => t.tool === "analyze_channel_mismatch")) {
-            const mismatchOut = analyzeChannelMismatch(text);
+          const combinedFallbackText = [text.trim(), clarificationReply?.trim()]
+            .filter(Boolean)
+            .join("\n");
+          if (combinedFallbackText && !toolTraces.some((t) => t.tool === "analyze_channel_mismatch")) {
+            const mismatchOut = analyzeChannelMismatch(combinedFallbackText);
             if (mismatchOut.mismatchDetected && finalScore < 72) {
               finalScore = 72;
             }
@@ -362,6 +452,9 @@ export async function POST(req: NextRequest) {
                 .from("scam_reports")
                 .select("id, masked_identifier, similar_count")
                 .eq("identifier_hash", forensics.identifierHash)
+                .eq("is_demo", isDemo)
+                .eq("status", "published_indication")
+                .order("similar_count", { ascending: false })
                 .limit(1);
               if (dupRows && dupRows.length > 0) {
                 similarCount = (dupRows[0].similar_count ?? 1) + 1;
@@ -398,7 +491,7 @@ export async function POST(req: NextRequest) {
           recommendedBankChannel: forensics.recommendedBankChannel,
         };
 
-        await supabase.from("check_sessions").insert({
+        const { error: insertError } = await supabase.from("check_sessions").insert({
           id: sessionId,
           parent_check_id: parentCheckId,
           user_id: authUserId,
@@ -424,6 +517,38 @@ export async function POST(req: NextRequest) {
           session_status: "checked",
           is_demo: isDemo,
         });
+
+        if (insertError) {
+          console.error(
+            "[/api/checks] insert check_sessions (checked) failed:",
+            insertError.message,
+          );
+        } else if (
+          validatedParentSession &&
+          (validatedParentSession.session_status === "needs_clarification" ||
+            validatedParentSession.needs_clarification)
+        ) {
+          // Resolve parent clarification session while satisfying check_sessions_score_consistency
+          const { error: parentUpdateError } = await supabase
+            .from("check_sessions")
+            .update({
+              session_status: "checked",
+              needs_clarification: false,
+              risk_score: finalScore,
+              risk_level: finalRiskLevel,
+              ...(validatedParentSession.category === "unknown"
+                ? { category: finalCategory }
+                : {}),
+            })
+            .eq("id", validatedParentSession.id);
+
+          if (parentUpdateError) {
+            console.error(
+              "[/api/checks] failed to update parent check_session:",
+              parentUpdateError.message,
+            );
+          }
+        }
 
         const result: WorkbenchAnalysis = {
           id: sessionId,
@@ -476,10 +601,10 @@ export async function POST(req: NextRequest) {
     "Cache-Control": "no-cache, no-transform",
     Connection: "keep-alive",
   });
-  if (shouldSetGuestCookie) {
+  if (shouldSetGuestCookie && guestToken) {
     headers.append(
       "Set-Cookie",
-      `tc_guest_session=${guestToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`,
+      buildCookieHeader("tc_guest_session", guestToken, 2592000, true),
     );
   }
 
