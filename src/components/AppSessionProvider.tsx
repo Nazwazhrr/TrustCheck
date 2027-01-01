@@ -4,9 +4,13 @@ import { createContext, useContext, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import {
   useTrustCheckSession,
+  type AuthUserSummary,
+  type EffectiveRole,
   type UseTrustCheckSessionReturn,
 } from "@/hooks/useTrustCheckSession";
 import { TrustCheckNavbar } from "@/components/TrustCheckNavbar";
+
+export type { AuthUserSummary, EffectiveRole, UseTrustCheckSessionReturn };
 
 const AppSessionContext = createContext<UseTrustCheckSessionReturn | null>(null);
 

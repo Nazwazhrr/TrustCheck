@@ -158,6 +158,7 @@ export async function runAgenticForensicsLoop(params: {
   inputType: InputType;
   rawText: string;
   clarificationReply?: string;
+  isDemo: boolean;
   forensics: DeterministicForensics;
   supabase: SupabaseClient;
   imageBase64?: string;
@@ -389,6 +390,9 @@ export async function runAgenticForensicsLoop(params: {
                 .from("scam_reports")
                 .select("id, masked_identifier, similar_count, status")
                 .eq("identifier_hash", params.forensics.identifierHash)
+                .eq("is_demo", params.isDemo)
+                .eq("status", "published_indication")
+                .order("similar_count", { ascending: false })
                 .limit(1);
               if (dupRows && dupRows.length > 0) {
                 similarCount = (dupRows[0].similar_count ?? 1) + 1;

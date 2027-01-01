@@ -377,7 +377,11 @@ export function VerdictMonolith({
                   </span>
                 ) : (
                   <Link
-                    href="/reports"
+                    href={
+                      analysis.category && analysis.category !== "unknown"
+                        ? `/reports?category=${encodeURIComponent(analysis.category)}`
+                        : "/reports"
+                    }
                     className="focus-ink inline-flex items-center gap-1 text-[13px] font-semibold text-[#2554D7] underline-offset-4 hover:text-[#1D44B8] hover:underline"
                   >
                     <span className="tabular">

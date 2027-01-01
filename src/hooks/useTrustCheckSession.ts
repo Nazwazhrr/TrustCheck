@@ -6,6 +6,8 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type Dispatch,
+  type SetStateAction,
 } from "react";
 import type { CheckSseEvent, InputType, ToolTraceItem } from "@/lib/agent/types";
 import {
@@ -18,6 +20,21 @@ import {
   type StatsSummary,
   type WorkbenchAnalysis,
 } from "@/lib/trustcheck-types";
+
+export type EffectiveRole =
+  | "guest"
+  | "user"
+  | "moderator"
+  | "demo_user"
+  | "demo_moderator";
+
+export interface AuthUserSummary {
+  id: string;
+  email: string | null;
+  fullName: string | null;
+  role: "user" | "moderator";
+  isDemoAccount?: boolean;
+}
 
 const ROLE_STORAGE_KEY = "trustcheck_demo_role";
 const UUID_REGEX =
@@ -65,11 +82,43 @@ function getServerRoleSnapshot(): DemoRole {
   return "guest";
 }
 
+function setStoredDemoRole(role: DemoRole): void {
+  memoryRole = role;
+  try {
+    window.localStorage.setItem(ROLE_STORAGE_KEY, role);
+  } catch {
+    // Ignore storage access errors
+  }
+  roleListeners.forEach((listener) => listener());
+}
+
+function isValidDemoRole(value: unknown): value is DemoRole {
+  return (
+    value === "guest" || value === "demo_user" || value === "demo_moderator"
+  );
+}
+
+function isValidEffectiveRole(value: unknown): value is EffectiveRole {
+  return (
+    value === "guest" ||
+    value === "user" ||
+    value === "moderator" ||
+    value === "demo_user" ||
+    value === "demo_moderator"
+  );
+}
+
 export interface UseTrustCheckSessionReturn {
-  // Stats & role
+  // Stats, auth & role
   demoRole: DemoRole;
-  selectRole: (role: DemoRole) => void;
+  effectiveRole: EffectiveRole;
+  authUser: AuthUserSummary | null;
+  isSessionReady: boolean;
+  selectRole: (role: DemoRole) => Promise<void>;
+  refreshSession: () => Promise<void>;
+  refreshStats: (scope?: "demo" | "production" | "all") => Promise<void>;
   pendingModerationCount: number;
+  setPendingModerationCount: Dispatch<SetStateAction<number>>;
   statsSummary: StatsSummary | null;
 
   // Unified input & screenshot state
@@ -114,6 +163,10 @@ export function useTrustCheckSession(): UseTrustCheckSessionReturn {
     getRoleSnapshot,
     getServerRoleSnapshot,
   );
+  const [effectiveRole, setEffectiveRole] = useState<EffectiveRole>("guest");
+  const [authUser, setAuthUser] = useState<AuthUserSummary | null>(null);
+  const [isSessionReady, setIsSessionReady] = useState(false);
+
   const [pendingModerationCount, setPendingModerationCount] = useState(0);
   const [statsSummary, setStatsSummary] = useState<StatsSummary | null>(null);
 
@@ -142,40 +195,87 @@ export function useTrustCheckSession(): UseTrustCheckSessionReturn {
   const abortRef = useRef<AbortController | null>(null);
   const screenshotUrlRef = useRef<string | null>(null);
 
+  const refreshStats = useCallback(
+    async (scope?: "demo" | "production" | "all") => {
+      try {
+        const url = scope
+          ? `/api/stats/summary?scope=${encodeURIComponent(scope)}`
+          : "/api/stats/summary";
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) return;
+
+        const data = (await res.json()) as {
+          ok?: boolean;
+          pendingModerationCount?: number;
+          publishedCount?: number;
+          patternsCount?: number;
+        };
+
+        if (!data?.ok) return;
+        if (typeof data.pendingModerationCount === "number") {
+          setPendingModerationCount(data.pendingModerationCount);
+        }
+        if (
+          typeof data.publishedCount === "number" &&
+          typeof data.patternsCount === "number"
+        ) {
+          setStatsSummary({
+            publishedCount: data.publishedCount,
+            patternsCount: data.patternsCount,
+          });
+        }
+      } catch {
+        // Ignore transient stats refresh errors
+      }
+    },
+    [],
+  );
+
+  const refreshSession = useCallback(async () => {
+    try {
+      const res = await fetch("/api/demo/auth", { cache: "no-store" });
+      if (!res.ok) return;
+
+      const data = (await res.json()) as {
+        ok?: boolean;
+        demoRole?: unknown;
+        effectiveRole?: unknown;
+        authUser?: AuthUserSummary | null;
+      };
+
+      if (!data?.ok) return;
+
+      const nextDemoRole: DemoRole = isValidDemoRole(data.demoRole)
+        ? data.demoRole
+        : "guest";
+      const nextEffectiveRole: EffectiveRole = isValidEffectiveRole(
+        data.effectiveRole,
+      )
+        ? data.effectiveRole
+        : nextDemoRole;
+
+      setStoredDemoRole(nextDemoRole);
+      setEffectiveRole(nextEffectiveRole);
+      setAuthUser(data.authUser ?? null);
+    } catch {
+      // Ignore transient auth sync errors
+    } finally {
+      setIsSessionReady(true);
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
-    fetch("/api/stats/summary")
-      .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (
-          data: {
-            ok?: boolean;
-            pendingModerationCount?: number;
-            publishedCount?: number;
-            patternsCount?: number;
-          } | null,
-        ) => {
-          if (!active || !data?.ok) return;
-          if (typeof data.pendingModerationCount === "number") {
-            setPendingModerationCount(data.pendingModerationCount);
-          }
-          if (
-            typeof data.publishedCount === "number" &&
-            typeof data.patternsCount === "number"
-          ) {
-            setStatsSummary({
-              publishedCount: data.publishedCount,
-              patternsCount: data.patternsCount,
-            });
-          }
-        },
-      )
-      .catch(() => {});
+    (async () => {
+      await refreshSession();
+      if (!active) return;
+      await refreshStats();
+    })();
 
     return () => {
       active = false;
     };
-  }, []);
+  }, [refreshSession, refreshStats]);
 
   useEffect(() => {
     return () => {
@@ -186,15 +286,52 @@ export function useTrustCheckSession(): UseTrustCheckSessionReturn {
     };
   }, []);
 
-  const selectRole = useCallback((role: DemoRole) => {
-    memoryRole = role;
-    try {
-      window.localStorage.setItem(ROLE_STORAGE_KEY, role);
-    } catch {
-      // Ignore storage access errors
-    }
-    roleListeners.forEach((listener) => listener());
-  }, []);
+  const selectRole = useCallback(
+    async (role: DemoRole) => {
+      setStoredDemoRole(role);
+      setEffectiveRole(role);
+      if (role === "guest") {
+        setAuthUser(null);
+      }
+
+      try {
+        const res = await fetch("/api/demo/auth", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role }),
+        });
+
+        if (res.ok) {
+          const data = (await res.json()) as {
+            ok?: boolean;
+            demoRole?: unknown;
+            effectiveRole?: unknown;
+            authUser?: AuthUserSummary | null;
+          };
+
+          if (data?.ok) {
+            const resolvedDemoRole: DemoRole = isValidDemoRole(data.demoRole)
+              ? data.demoRole
+              : role;
+            const resolvedEffectiveRole: EffectiveRole = isValidEffectiveRole(
+              data.effectiveRole,
+            )
+              ? data.effectiveRole
+              : resolvedDemoRole;
+
+            setStoredDemoRole(resolvedDemoRole);
+            setEffectiveRole(resolvedEffectiveRole);
+            setAuthUser(data.authUser ?? null);
+          }
+        }
+      } catch {
+        // Best-effort role sync
+      }
+
+      await refreshStats();
+    },
+    [refreshStats],
+  );
 
   const uploadScreenshot = useCallback((file: File): boolean => {
     if (
@@ -320,7 +457,6 @@ export function useTrustCheckSession(): UseTrustCheckSessionReturn {
           const form = new FormData();
           form.append("inputType", params.mode);
           form.append("text", params.text);
-          form.append("isDemo", "true");
           if (params.parentCheckId) {
             form.append("parentCheckId", params.parentCheckId);
           }
@@ -342,7 +478,6 @@ export function useTrustCheckSession(): UseTrustCheckSessionReturn {
               text: params.text,
               parentCheckId: params.parentCheckId ?? null,
               clarificationReply: params.clarificationReply,
-              isDemo: true,
             }),
             signal: controller.signal,
           });
@@ -465,17 +600,30 @@ export function useTrustCheckSession(): UseTrustCheckSessionReturn {
       setReportError(null);
 
       try {
-        const res = await fetch("/api/reports", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            checkSessionId: analysis.id,
-            decision: "submit_report",
-            userNote: privateNote,
-            optInScreenshot,
-            demoRole,
-          }),
-        });
+        let res: Response;
+        if (optInScreenshot && screenshotFile) {
+          const form = new FormData();
+          form.append("checkSessionId", analysis.id);
+          form.append("decision", "submit_report");
+          form.append("userNote", privateNote);
+          form.append("optInScreenshot", "true");
+          form.append("screenshot", screenshotFile);
+          res = await fetch("/api/reports", {
+            method: "POST",
+            body: form,
+          });
+        } else {
+          res = await fetch("/api/reports", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              checkSessionId: analysis.id,
+              decision: "submit_report",
+              userNote: privateNote,
+              optInScreenshot,
+            }),
+          });
+        }
 
         const data = (await res.json()) as {
           ok?: boolean;
@@ -513,7 +661,7 @@ export function useTrustCheckSession(): UseTrustCheckSessionReturn {
         setIsSubmittingReport(false);
       }
     },
-    [analysis.id, demoRole],
+    [analysis.id, screenshotFile],
   );
 
   const markSafe = useCallback(async () => {
@@ -529,13 +677,12 @@ export function useTrustCheckSession(): UseTrustCheckSessionReturn {
         body: JSON.stringify({
           checkSessionId: analysis.id,
           decision: "mark_safe_false_positive",
-          demoRole,
         }),
       });
     } catch {
       // Best-effort audit persistence
     }
-  }, [analysis.id, demoRole]);
+  }, [analysis.id]);
 
   const undoMarkSafe = useCallback(() => {
     setReportState({ status: "idle" });
@@ -557,20 +704,25 @@ export function useTrustCheckSession(): UseTrustCheckSessionReturn {
         body: JSON.stringify({
           checkSessionId: analysis.id,
           decision: "trigger_emergency_mode",
-          demoRole,
         }),
       });
     } catch {
       // Best-effort audit persistence
     }
-  }, [analysis.id, demoRole]);
+  }, [analysis.id]);
 
   const hasActiveAnalysis = isStreaming || analysis.id !== "idle";
 
   return {
     demoRole,
+    effectiveRole,
+    authUser,
+    isSessionReady,
     selectRole,
+    refreshSession,
+    refreshStats,
     pendingModerationCount,
+    setPendingModerationCount,
     statsSummary,
     inputType,
     setInputType,
