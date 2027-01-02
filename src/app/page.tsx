@@ -1,5 +1,5 @@
-import { TrustCheckHome } from "@/components/TrustCheckHome";
+import { V2Home } from "@/components/v2/V2Home";
 
 export default function HomePage() {
-  return <TrustCheckHome />;
+  return <V2Home />;
 }

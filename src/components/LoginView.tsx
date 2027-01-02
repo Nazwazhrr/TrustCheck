@@ -15,7 +15,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import type { DemoRole } from "@/lib/trustcheck-demo";
+import type { DemoRole } from "@/lib/trustcheck-types";
 import {
   TrustCheckLogoMark,
   TrustCheckNavbar,
@@ -144,7 +144,7 @@ export function LoginView() {
 
       const payload = (await response.json()) as DemoAuthResponse;
 
-      if (!response.ok || !payload.ok || !payload.redirectTo) {
+      if (!response.ok || !payload.ok) {
         setFeedback({
           type: "error",
           text:
@@ -154,8 +154,13 @@ export function LoginView() {
         return;
       }
 
-      persistDemoRole(payload.role ?? role);
-      router.push(payload.redirectTo);
+      const resolvedRole = payload.role ?? role;
+      const redirectTo =
+        payload.redirectTo ??
+        (resolvedRole === "demo_moderator" ? "/moderation" : "/history");
+
+      persistDemoRole(resolvedRole);
+      router.push(redirectTo);
       router.refresh();
     } catch {
       setFeedback({
@@ -169,6 +174,15 @@ export function LoginView() {
 
   async function handleNavbarRoleSelect(role: DemoRole) {
     if (role === "guest") {
+      try {
+        await fetch("/api/demo/auth", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role: "guest" }),
+        });
+      } catch {
+        // Fallback to local signOut below
+      }
       try {
         const supabase = createClient();
         await supabase.auth.signOut();
