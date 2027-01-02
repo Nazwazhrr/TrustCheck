@@ -26,7 +26,7 @@ const NAV_LINKS: readonly {
 }[] = [
   { href: "/", label: "Periksa" },
   { href: "/reports", label: "Laporan" },
-  { href: "/history", label: "Riwayat", disabled: true },
+  { href: "/history", label: "Riwayat" },
   { href: "/moderation", label: "Moderasi", showCount: true, disabled: true },
 ];
 
